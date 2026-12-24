@@ -1,0 +1,13 @@
+node_modules/
+dist/
+data/
+.env*
+!.env.example
+secrets/
+*.pem
+*.key
+*.log
+*.sqlite*
+coverage/
+.venv/
+__pycache__/

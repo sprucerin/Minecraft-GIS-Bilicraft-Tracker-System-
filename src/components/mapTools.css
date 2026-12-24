@@ -1,0 +1,70 @@
+.sideFoot {padding:14px 19px;flex-shrink:0}
+.sideFoot {border-top:1px solid var(--line);box-shadow:0 -6px 16px #09101a33}
+.sideFoot button {width:100%}
+.placeSearch{position:relative;z-index:6}
+.placeSearch>svg {z-index:1;position:absolute;left:11px;top:11px;color:var(--sub);width:16px;height:16px;pointer-events:none}
+.placeSearch input[type=search] {height:38px;padding-left:34px;font-size:13px;width:100%;background:#0e1723ed}
+.topSearch{position:absolute;top:26px;left:55%;transform:translateX(-50%);width:min(33%,370px)}
+.placeResults,.measurePanel {padding:10px;background:#101b29fa;border:1px solid #3c516a;border-radius:12px;box-shadow:0 10px 24px #02070f66}
+.placeResults {position:absolute;top:calc(100% + 6px);width:100%;max-height:min(350px,48vh);overflow:auto}
+.placeResults button {width:100%;background:transparent;display:grid;justify-content:start;text-align:left;overflow-wrap:anywhere;white-space:normal;gap:2px;border:none}
+.placeResults button:is(.highlight,:hover){background:#23374c;color:#ffd69e}
+.measurePanel{position:absolute;z-index:4;right:80px;top:82px;display:grid;gap:8px;max-width:min(362px,calc(100% - 88px));font-size:13px}
+.measurePanel .row {gap:4px;flex-wrap:wrap}
+.measurePanel button {font-size:12px;padding:6px 9px}
+.measurePanel output{color:var(--green)}
+.locationPulse{width:24px;height:24px;border:3px solid #ffbd54;border-radius:50%;box-shadow:0 0 0 2px #122232;pointer-events:none;animation:pinPulse .65s ease-out .24s 3}
+@keyframes pinPulse{from{transform:scale(.6);opacity:1}to{transform:scale(2.6);opacity:.2}}
+.map{container-type:inline-size}
+@container(max-width:940px) {
+  .topSearch {left:auto;right:75px;transform:none;width:min(320px,calc(100% - 394px));top:20px}
+  .measurePanel{top:74px}
+}
+@container(max-width:660px) {
+  .topSearch{top:70px;left:10px;width:calc(100% - 85px)}
+  .measurePanel{right:70px;top:116px}
+  .map .frameControls ~ .mapHint{top:115px}
+}
+@media(max-width:820px){
+  aside:not(.opened) .sideFoot{display:none}
+  .sideFoot{padding:9px 16px}
+}
+
+.map.mapped .empty{top:auto;bottom:55px;gap:6px;max-width:360px;padding:12px;transform:translateX(-50%);background:#101b29ed;border-radius:12px}
+.map.mapped .emptyIcon{display:none}
+.map.mapped .empty h1{font-size:15px}
+.map.mapped .empty p{font-size:12px}
+.railButton span{max-width:96px}
+.railButton small{overflow:hidden;text-overflow:ellipsis}
+.railButton svg:last-child{width:14px;color:var(--sub)}
+.railInfo{
+  display:flex;flex-direction:column;gap:10px;position:absolute;top:calc(100% + 10px);left:0;
+  width:min(336px,calc(100cqw - 90px));max-height:calc(100dvh - 360px);
+  border:1px solid #3c516a;border-radius:12px;padding:14px;background:#101b29fa;
+  box-shadow:0 12px 32px #050b154d;color:var(--fg);font-size:14px
+}
+.railInfo .row{gap:10px}
+.railInfo .row b{overflow-wrap:anywhere}
+.railInfo .icon{width:28px;height:28px;flex-shrink:0}
+.railInfo .railFit {font-size:12px;min-height:32px;color:var(--gold)}
+.railList{overflow:auto;overscroll-behavior:contain;display:grid;gap:2px;min-height:0}
+.railList button{
+  background:none;border:none;text-align:left;justify-content:flex-start;font-size:13px;
+  padding:8px;white-space:normal;overflow-wrap:anywhere;gap:10px
+}
+.railList .lineName{min-width:0;text-wrap:pretty}
+.railList button:hover{background:#203348}
+.railTitle,.lineBadge,.systemLogo{display:inline-flex;align-items:center;gap:9px}
+.lineBadge{flex:none}
+.systemLogo{width:26px;height:26px;justify-content:center;background:#f1f5f9;border-radius:6px;overflow:hidden;color:#1e3348;font-weight:700}
+.systemLogo img{width:100%;height:100%;object-fit:contain}
+.lineSwatch{width:18px;height:6px;border-radius:4px;box-shadow:0 0 0 1px #ffffff42}
+.railInfo .serviceCount{color:var(--sub);font-variant-numeric:tabular-nums}
+.railList svg{flex-shrink:0}
+.railList i{height:11px;width:11px;flex-shrink:0;border:3px solid;border-radius:50%;background:#eef6ff}
+@container(max-width:630px){
+  .railInfo{top:105px;max-height:min(50vh,320px)}
+  .railButton{min-width:0}
+  .railButton span{max-width:74px}
+}
+@media(max-height:650px){.railInfo{max-height:45vh}}

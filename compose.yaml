@@ -1,0 +1,47 @@
+services:
+  mgis:
+    build:
+      context: .
+      target: production
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 3m
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
+    ports:
+      - "127.0.0.1:${MGIS_VISITOR_PORT:-3000}:3000"
+      - "127.0.0.1:${MGIS_ADMIN_PORT:-3001}:3001"
+    environment:
+      BILICRAFT_DATA: /var/lib/mgis
+      GIS_WEB_ADMIN_PASSWORD_FILE: /run/secrets/mgis_admin_password
+      MGIS_BIND: 0.0.0.0
+      MGIS_PUBLIC_ORIGIN: "${MGIS_PUBLIC_ORIGIN:-}"
+      MGIS_TRUSTED_PROXY: "${MGIS_TRUSTED_PROXY:-}"
+    volumes:
+      - type: bind
+        source: ${MGIS_DATA_DIR:?Set MGIS_DATA_DIR in .env}
+        target: /var/lib/mgis
+        bind:
+          create_host_path: false
+    secrets:
+      - mgis_admin_password
+    healthcheck:
+      test: ["CMD", "node", "dist/deploy.cjs", "health"]
+      start_period: 2m
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+secrets:
+  mgis_admin_password:
+    file: ${MGIS_ADMIN_PASSWORD_FILE:?Set MGIS_ADMIN_PASSWORD_FILE in .env}

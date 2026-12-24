@@ -1,0 +1,83 @@
+.playerPicker summary small {font-variant-numeric:tabular-nums;font-weight:400}
+.roster {display:grid;gap:7px}
+.rosterPlayer,.rosterPlayer a {display:flex;align-items:center;min-width:0;gap:8px}
+.rosterPlayer {justify-content:space-between;font-size:13px;color:#99d5ff}
+.rosterPlayer a {color:inherit}
+.rosterPlayer .avatar {flex:none}
+.rosterPlayer i {width:13px;height:4px;background:currentColor;border-radius:4px;flex-shrink:0}
+.rosterPlayer b {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rosterPlayer a svg {height:13px;width:13px;opacity:.7}
+.rosterPlayer a:hover b {text-decoration:underline}
+.rosterPlayer button {border:0;background:transparent;color:var(--sub)}
+.rosterPlayer button svg {width:15px;height:15px}
+.trackSettings .summary+.summary {padding-top:10px;border-top:1px solid var(--line)}
+.roster button,.timeLegend button,.timeRangeAction button {font-size:12px;padding:3px 7px;min-height:26px;height:auto}
+.liveRoster {display:flex;flex-wrap:wrap;gap:3px 14px}
+.visitTip {position:absolute;background:#0e1929f5;padding:8px;z-index:7;border:1px solid #476387;border-radius:12px;box-shadow:0 6px 24px #02070f66;max-width:min(100%,290px);max-height:min(278px,95%);overflow:auto;font-size:12px}
+.visitTip:not(.fixed){pointer-events:none}
+.visitTip>button:not(.icon){display:grid;justify-items:start;gap:3px;width:100%;margin:4px 0;background:transparent;border:0;text-align:left;white-space:normal;font-size:12px;padding:6px}
+.visitTip.fixed button:hover{background:#25384d}
+.timeEditor{display:grid;gap:4px;min-width:0;margin:4px 0 7px}
+.timeLegend>div,.timeLegend small,.timeRangeAction{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.timeLegend small{margin-right:6px;font-size:11px}
+.timeLegend small i{width:7px;height:7px;border-radius:2px}
+.timeLegend button svg{height:14px;width:14px}
+.timeLegend small:last-child i {background:repeating-linear-gradient(-45deg,#536477,#536477 2px,#b6c3d6 2px,#b6c3d6 3px)!important}
+.multiTime {grid-template-columns:fit-content(32%) minmax(0,1fr);column-gap:12px}
+.multiTime .timeLegend {grid-column:1/-1}
+.multiTime :is(.timeCanvas,.timeTicks,.timeRangeAction,input) {grid-column:2;min-width:0}
+.laneLabels {display:grid;grid-auto-rows:22px;align-items:center;min-width:0}
+.laneLabels span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;font-weight:600;line-height:20px}
+.timeCanvas {position:relative;overflow:hidden;border-radius:4px}
+.timeCanvas canvas{display:block;width:100%;touch-action:none;cursor:crosshair}
+.timeCanvas i{position:absolute;top:0;bottom:0;pointer-events:none}
+.timeNeedle{width:2px;background:#fff;box-shadow:0 0 5px #172433;transform:translateX(-1px)}
+.timeSelection {background:#fff3;border-inline:2px solid #fff}
+.timeTicks {display:flex;justify-content:space-between;font:11px/1.6 system-ui;gap:8px}
+.timeTicks span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.timeTicks span:not(:nth-child(2)){flex:none}
+.timeRangeAction{color:var(--gold);justify-content:center}
+.playerStrip{padding-block:9px}
+@media(max-width:820px){
+  .playerStrip{max-height:43%;overflow:auto}
+  .multiTime {column-gap:7px}
+  .multiTime .timeTicks span:nth-child(2){display:none}
+  .multiTime .timeRangeAction{grid-column:1/-1}
+  .laneLabels span{font-size:11px}
+  .playerStrip .controls,.timeLegend {flex-wrap:wrap}
+  .timeLegend small {margin-right:0}
+  .timeLegend button {padding:2px 6px}
+  .liveRoster{max-height:44px;overflow:auto}
+  .playerStrip>.row:first-child{flex-wrap:wrap}
+}
+.visitorSensitivity{border-block:1px solid var(--line);padding-block:10px;display:grid;gap:8px;min-width:0}
+.visitorSensitivity small,.jumpLegend{color:var(--sub);font-size:12px}
+.visitorSensitivity .row button{font-size:12px;padding:3px 6px;min-height:0}
+.jumpLegend{display:flex;flex-wrap:wrap;gap:6px 12px}
+.jumpLegend span{display:inline-flex;align-items:center;gap:5px}
+.jumpLegend i{width:19px;border-top:2px dashed}
+.jumpLegend small{width:100%;font-size:12px}
+.replayExports,.timingFields,.timingFields label,.videoSave,.videoStatus{display:flex;gap:8px}
+.replayExports button{flex:1 1 0;padding-inline:5px;gap:6px;min-width:0}
+.replayExports button:last-child{color:var(--gold);border-color:#806035;background:#332a21}
+.replayExports button:last-child:hover:not(:disabled){background:#463522}
+.playerStrip .controls,.timingFields{flex-wrap:wrap}
+.timingFields{align-items:center;gap:12px}
+.timingFields label{flex-direction:row;align-items:center;gap:6px;color:var(--sub);font-size:13px}
+.timingFields label input[type=number]{width:106px;text-align:right;font-size:13px;padding:7px 8px;font-variant-numeric:tabular-nums;appearance:textfield}
+.timingFields input::-webkit-inner-spin-button,.timingFields input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.timingFields input[aria-invalid=true]{border-color:#bd6868}
+.timingFields small{color:var(--bad)}
+.videoRange{padding:13px 15px;border:1px solid var(--line);border-radius:9px;background:var(--field);font-variant-numeric:tabular-nums}
+.videoRange strong{font-size:14px;color:var(--gold);font-weight:600;overflow-wrap:anywhere}
+.videoRange small{display:block;margin-top:6px}
+.videoRange .row{flex-wrap:wrap}
+.videoSave,.videoStatus{flex-direction:column;min-width:0}
+.videoSave button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.videoStatus{font-size:13px;color:var(--green)}
+.videoStatus progress{width:100%;height:8px;accent-color:var(--green)}
+@media(max-width:600px){
+  .timingFields{gap:8px}
+  .timingFields label{gap:4px;font-size:12px}
+  .timingFields label input[type=number]{width:88px;padding:6px}
+}

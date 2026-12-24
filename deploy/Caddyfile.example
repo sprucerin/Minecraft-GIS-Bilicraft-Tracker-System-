@@ -1,0 +1,16 @@
+# 宿主机 Caddy 的独立站点。替换域名、内测人员的出口 IP 及访客端口。
+# 默认文档示例网段不向真实公网客户端放行。只适用于 Caddy 直接接收客户端连接。
+mgis.example.com {
+	@beta remote_ip 192.0.2.10/32
+	handle @beta {
+		reverse_proxy 127.0.0.1:3000 {
+			header_up -Authorization
+			header_up -Cookie
+			header_up -Forwarded
+			header_down -Set-Cookie
+		}
+	}
+	handle {
+		respond "Private beta" 403
+	}
+}

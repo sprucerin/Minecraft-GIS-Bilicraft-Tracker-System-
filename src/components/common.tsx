@@ -1,0 +1,264 @@
+import {StrokePad} from "./StrokePad";
+import React, { useEffect, useId, useRef, useState } from "react";
+import { ArrowUpFromLine, ChevronDown, Clock3, Globe, X, Layers, LoaderCircle } from "lucide-react";
+import { Help } from "./Help";
+import { errorText, post, instant, localTimes, rangeInZone, type Range } from "../utils/api";
+import type { TimeRange } from "../shared";
+import type { MonitorSettings, PlayerStats, ServerStatus } from "../types";
+import type { Layers as LayerOptions } from "../map/vectors";
+import type { PositionAlert } from "../positionAlerts";
+export type ReplayLink = {name:string; world?:string; range?:Range; position?:PositionAlert};
+export type Page = "heatmap" | "trajectory" | "stats" | "settings" | "learning";
+export type State = {
+  map: import("../visitor").VisitorSummary["map"];
+  annotate:(target:import("../learning").Target)=>void;
+  travel: import("./TravelFilter").TravelFilterState;
+  timeZone: string;
+  automaticZone:boolean;
+  selectZone:(zone:string)=>void;
+  players: PlayerStats[];
+  settings: MonitorSettings;
+  status: ServerStatus;
+  manual: number;
+  refresh: () => Promise<void>;
+  notify: (msg: string) => void;
+  go: (p: Page, player?: string, world?: string, range?: Range, position?:PositionAlert) => void;
+  importFile: () => void;
+};
+export type ViewState = State | (Pick<State, "go" | "timeZone" | "manual" | "refresh" | "notify" | "players" | "map"> & {
+  status: import("../visitor").ViewStatus;
+  travel: Pick<State["travel"], "query" | "replayQuery" | "rule" | "loading"> & {
+    sensitivity: number; level: (n?: number) => void; customized: boolean;
+  };
+  viewRevision: number;
+});
+export type ViewProps = { app: ViewState; active: boolean };
+
+export type PageProps = {
+  app: State;
+  active: boolean;
+};
+
+export function Modal({
+  title,
+  close,
+  children,
+  wide = false
+}: {
+  title: string;
+  close: () => void;
+  children: React.ReactNode;
+  wide?: boolean;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return <dialog ref={dialog} onCancel={e => {
+    e.preventDefault();
+    close();
+  }} className={wide ? "wide" : ""} aria-label={title}>
+    <header><h2>{title}</h2><button className="icon" aria-label="关闭" onClick={close}><X /></button></header>
+    <div className="body">{children}</div>
+  </dialog>;
+}
+
+export function FileImport({
+  refresh,selectZone,
+  notify,
+  input
+}: {
+  refresh: () => Promise<void>;
+  notify: (s: string) => void;
+  selectZone:State["selectZone"];
+  input: React.RefObject<HTMLInputElement | null>;
+}) {
+  const [busy, setBusy] = useState(false);
+  async function load(file: File) {
+    if (file.size > 512 * 1024 * 1024) return notify("文件超过 512 MiB，未修改现有记录");
+    if (!confirm("导入 " + file.name + " 将整体替换现有记录，即使文件中只有部分玩家或时段。已有记录会先备份，采集将暂停。新格式还会恢复地图网址、系统设置、黑名单、告警规则和文件内的显示时区。含训练数据的文件将恢复标注、模型及启用状态。仅导入可信文件。继续吗？")) return;
+    setBusy(true);
+    try {
+      const data = await post<{
+        stats: {
+          displayZone?:string;
+          playersCount: number;
+          totalPoints: number;
+        };
+      }>("database/import", file);
+      const s = data.stats;
+      if(s.displayZone!==undefined)selectZone(s.displayZone);
+      await refresh();
+      notify(`已导入 ${s.playersCount} 人 · ${s.totalPoints} 点。采集已暂停。`);
+    } catch (e) {
+      notify("导入失败 · " + errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <><input type="file" accept=".json,application/json" hidden ref={input} onChange={e => {
+      const f = e.target.files?.[0];
+      e.target.value = "";
+      if (f) void load(f);
+    }} />{busy && <div className="veil"><LoaderCircle className="spin" />正在校验并导入，请保持窗口打开…</div>}</>;
+}
+
+export function ImportButton({
+  app
+}: {
+  app: State;
+}) {
+  return <button className="primary" onClick={app.importFile}><ArrowUpFromLine />导入 JSON</button>;
+}
+export const timeNames: Record<TimeRange, string> = {
+  "1h": "1 小时",
+  "6h": "6 小时",
+  "24h": "24 小时",
+  "7d": "7 天",
+  "30d": "30 天",
+  all: "全部",
+  custom: "自定义"
+};
+
+export function TimePicker({
+  value: range,
+  zone,
+  headingIcon = false,
+  change
+}: {
+  value: Range;
+  zone: string;
+  headingIcon?: boolean;
+  change: (r: Range) => void;
+}) {
+  const value=rangeInZone(range,zone);
+  return <div className="group"><h3>{headingIcon && <Clock3/>}时间范围 <small className="zone">{zone}</small></h3><div className="choices time">
+    {(["1h", "24h", "7d", "30d", "all", "custom"] as const).map(k => <button key={k} aria-pressed={value.kind === k} onClick={() => change({
+        ...value,
+        kind: k
+      })}>{timeNames[k]}</button>)}
+  </div>{value.kind === "custom" && (["start","end"] as const).map(key => {
+    const label = key === "start" ? "开始时间" : "结束时间";
+    const times = localTimes(value[key],zone);
+    const later = key === "start" ? "startLater" : "endLater";
+    return <React.Fragment key={key}>
+      <label>{label}<input type="datetime-local" aria-label={label} step="0.001" value={value[key]}
+        onChange={e => change({...value,[key]:e.target.value,[later]:false})} />
+        {value[key] && !times.length && <small className="warning">此时刻在当前时区不存在</small>}
+      </label>
+      {times.length === 2 && <label>{label}重复，请选择
+        <select value={value[later] ? 1 : 0} onChange={e => change({...value,[later]:e.target.value === "1"})}>
+          {times.map((t,i) => <option key={t} value={i}>{instant(t)}</option>)}
+        </select>
+      </label>}
+    </React.Fragment>;
+  })}</div>;
+}
+
+export function WorldSelect({world,onWorld}:{world:string;onWorld:(world:string)=>void}){
+  return <label>世界<select aria-label="世界" value={world} onChange={e => onWorld(e.target.value)}>
+    <option value="Paralon">帕拉伦 · Paralon</option>
+    <option value="HyperionVoid">海伯利安 · HyperionVoid</option>
+  </select></label>;
+}
+
+export function WorldTimeGroup({world,onWorld,range,change,zone}:{
+  world:string; onWorld:(world:string)=>void; range:Range; change:(value:Range)=>void; zone:string;
+}){
+  return <details className="group" open>
+    <summary><Globe/>世界与时间</summary>
+    <WorldSelect world={world} onWorld={onWorld}/>
+    <TimePicker headingIcon value={range} change={change} zone={zone}/>
+  </details>;
+}
+
+export function Slide({
+  label, help, value, min = 0, max = 100, unit = "%", set
+}: {
+  label: string;
+  help?: string;
+  value: number;
+  min?: number;
+  max?: number;
+  unit?: string;
+  set: (v: number) => void;
+}) {
+  const id=useId();
+  return <div className="slide">
+    <span><label htmlFor={id}>{label}</label>{help && <Help label={label}>{help}</Help>}
+      <output>{value} {unit}</output></span>
+    <input id={id} type="range" min={min} max={max} value={value} onChange={e => set(+e.target.value)} />
+  </div>;
+}
+
+export function Toggle({
+  label, help, on, change
+}: {
+  label: string;
+  help?: string;
+  on: boolean;
+  change: (v: boolean) => void;
+}) {
+  const id=useId();
+  const input=<input id={id} type="checkbox" checked={on} onChange={e => change(e.target.checked)} />;
+  if(!help)return <label className="toggle"><span>{label}</span>{input}</label>;
+  return <div className="toggle withHelp">
+    <label htmlFor={id}>{label}</label><Help label={label}>{help}</Help>{input}
+  </div>;
+}
+
+export function LayerList({
+  layers, set, replay = false, exporting = false
+}: {
+  layers: LayerOptions;
+  set: (l: LayerOptions) => void;
+  replay?: boolean;
+  exporting?: boolean;
+}) {
+  const controls=<div className="group">
+    {exporting && <h3><Layers/>地图图层</h3>}
+    <Slide label="底图亮度" max={200} value={layers.light} set={light=>set({...layers,light})}/>
+    <Toggle label="坐标网格" on={layers.grid} change={grid=>set({...layers,grid})}
+      help={exporting?undefined:"在地图上标出 X、Z 坐标。网格间距随缩放调整，方便估算位置和距离。"}/>
+    {!replay && <Toggle label="在线玩家雷达" on={layers.radar} change={radar=>set({...layers,radar})}
+      help={exporting?undefined:"显示当前世界在线玩家的最新位置。绿色为活跃，橙色为挂机。点击标记可查看该玩家的轨迹。"}/>}
+    <Toggle label="地标与星门" on={layers.markers} change={markers=>set({...layers,markers})}
+      help={exporting?undefined:"显示 Dynmap 中的地标和星门。开启后可以分别控制两类标记，放大地图可查看名称。"}/>
+    {layers.markers && <div className="markerTypes">
+      <Toggle label="地标" on={layers.landmarks} change={landmarks => set({...layers,landmarks})} />
+      <Toggle label="星门" on={layers.stargates} change={stargates => set({...layers,stargates})} />
+    </div>}
+    <Toggle label="铁路与站名" on={layers.rail} change={rail=>set({...layers,rail})}
+      help={exporting?undefined:"按线路颜色显示铁路和车站。点击线路查看沿途车站，点击车站查看经过的线路和换乘信息。"}/>
+    {layers.rail && <div className="markerTypes railOptions">
+      {replay && <Toggle label="计算线路重合度" on={layers.overlap} change={overlap=>set({...layers,overlap})}
+        help="离铁路越近、移动方向与线路越平行，得分越高。往返得分相同，垂直穿越或相距 12 米及以上时单次得分为零。停留时只看距离。当前与过去 30 秒的连续轨迹各占一半。大于 80% 显示绿色，30% 至 80% 黄色，10% 至不足 30% 橙色，低于 10% 红色。重合度不能证明玩家乘车。"/>}
+      <StrokePad label="铁路" width={layers.railWidth} alpha={layers.railAlpha} change={(railWidth,railAlpha)=>set({...layers,railWidth,railAlpha})}/>
+    </div>}
+  </div>;
+  if(exporting)return controls;
+  return <details className="group" open>
+    <summary><Layers/>地图图层<Help label="地图图层">图层可独立开关，底图随视野自动加载。点击线路或车站可查看详情。</Help></summary>
+    {controls}
+  </details>;
+}
+
+export function Sidebar({
+  title, icon, footer,
+  children
+}: {
+  title: string;
+  icon: React.ReactNode;
+  footer?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const [open, toggle] = useState(false);
+  return <aside className={open ? "opened" : ""}>
+    <h2 className="sideTitle desktopTitle">{icon}{title}</h2>
+    <button className="sideTitle mobileTitle" aria-expanded={open} onClick={() => toggle(!open)}>{icon}{title}<ChevronDown /></button>
+    <div className="sideContent">{children}</div>
+    {footer && <div className="sideFoot">{footer}</div>}
+  </aside>;
+}
