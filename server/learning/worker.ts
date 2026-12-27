@@ -14,7 +14,7 @@ export const available=()=>existsSync(python) && existsSync(script);
 
 export async function train(rows:TrainingRow[],profile:Profile,missing:number,signal:AbortSignal,
   progress:(percent:number,message:string)=>void){
-  if(!available())throw Error("缺少本地训练环境，请先运行 npm run setup:training");
+  if(!available())throw Error("服务器缺少训练环境，请先运行 npm run setup:training");
   signal.throwIfAborted();
   const child=spawn(python,["-I","-B","-u",script],{windowsHide:true,signal,
     env:{...process.env,OPENBLAS_NUM_THREADS:"1",OMP_NUM_THREADS:"2"}});
@@ -37,7 +37,7 @@ export async function train(rows:TrainingRow[],profile:Profile,missing:number,si
       if(event.progress)progress(event.progress,event.message);
       if(!event.result)continue;
       const run={...event.result,id:randomUUID(),date:Date.now(),profile,count:rows.length,missing} as TrainingRun;
-      if(!run.evaluation)throw Error("训练器未返回分组评估，请检查本地训练环境");
+      if(!run.evaluation)throw Error("训练器未返回分组评估，请检查服务器的训练环境");
       for(const report of [...Object.values(run.results),run.evaluation.speed]){
         for(const metrics of [report.validation,report.test,report.challenge,report.hard]){
           if(!metrics)throw Error("训练评估结果不完整");
@@ -50,7 +50,7 @@ export async function train(rows:TrainingRow[],profile:Profile,missing:number,si
       result=validateRun(run);
       for(const [i,row] of rows.entries()){
         if(tuned(row.features,run.tuning).score!==event.verify[0][i] || treeScore(run.trees,row.features)!==event.verify[1][i])
-          throw Error("本地推理与训练打分不一致，已放弃本次结果");
+          throw Error("服务器推理与训练打分不一致，已放弃本次结果");
       }
     }
     const code=await done;

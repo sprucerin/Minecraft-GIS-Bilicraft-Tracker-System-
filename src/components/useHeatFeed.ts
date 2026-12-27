@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from "react";
+import {usePageVisible} from "../usePageVisible";
 import type {ViewStatus} from "../visitor";
 import type {FeedRequest,FeedResult,HeatPoints} from "../utils/heatTable";
 import {hoverFor} from "../utils/frames";
@@ -7,6 +8,7 @@ import {timings} from "../utils/performance";
 type Materialized={key:string;data:HeatPoints;at:number};
 export function useHeatFeed(query:string,status:ViewStatus,enabled:boolean,serial:number){
   const {snapshotId,generation,heatRevision:revision}=status;
+  const visible=usePageVisible();
   const key=JSON.stringify([snapshotId,query,serial]);
   const feed=useRef<Worker|null>(null);
   const [last,store]=useState<Materialized>();
@@ -18,7 +20,7 @@ export function useHeatFeed(query:string,status:ViewStatus,enabled:boolean,seria
   },[key]);
 
   useEffect(()=>{
-    if(!enabled || !query)return;
+    if(!visible || !enabled || !query)return;
     const init=()=>{
       const worker=feed.current??=new Worker(new URL("../utils/heatData.worker.ts",import.meta.url),{type:"module"});
       worker.onmessage=({data:r}:{data:FeedResult})=>{
@@ -44,6 +46,6 @@ export function useHeatFeed(query:string,status:ViewStatus,enabled:boolean,seria
     const rolling=!(query.includes("timeRange=all") || query.includes("timeRange=custom"));
     const tick=rolling?window.setInterval(init,5000):undefined;
     return ()=>{clearTimeout(timer);clearInterval(tick)};
-  },[enabled,key,query,snapshotId,generation,revision]);
+  },[visible,enabled,key,query,snapshotId,generation,revision]);
   return {source:last?.key===key?last:undefined,error:problem?.key===key?problem.error:""};
 }

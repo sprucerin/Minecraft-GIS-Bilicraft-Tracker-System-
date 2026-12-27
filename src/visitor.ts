@@ -1,7 +1,7 @@
 import type { ServerStatus } from "./types.ts";
 
 export type ViewStatus = Pick<ServerStatus, "snapshotId" | "mapId" | "generation" | "revision" |
-  "heatRevision" | "totalTrackedPlayers" | "currentOnlineCount" | "totalDataPoints">;
+  "heatRevision" | "playersRevision" | "eventsRevision" | "totalTrackedPlayers" | "currentOnlineCount" | "totalDataPoints">;
 
 export type VisitorSummary = {
   status: ViewStatus;

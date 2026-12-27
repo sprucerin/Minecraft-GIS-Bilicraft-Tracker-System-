@@ -29,12 +29,11 @@ try {
   page=await browser.newPage({timezoneId:"Europe/Berlin",viewport:{width:1366,height:850},deviceScaleFactor:1});
   page.setDefaultTimeout(25000);
   const errors=[],pending=new Set();
-  let requests=0,native=0,heat=0,last=0,trains=0,live=0;
+  let requests=0,native=0,heat=0,last=0,live=0;
   const responses=[];
   page.on("response",r=>{
     const path=new URL(r.url()).pathname;
     if(path.startsWith("/api/tiles/"))responses.push({path,status:r.status()});
-    if(path==="/api/railway/trains" && r.ok())trains++;
     if(path==="/api/heatmap/live")live++;
   });
   page.on("pageerror",e=>{errors.push(e.message);console.error("Page error",e.message)});
@@ -124,7 +123,11 @@ try {
   assert.deepEqual(await readLayerToggles(),initial);
   const appearance=sidebar.locator("summary").filter({hasText:"热力图外观"});
   await appearance.click();
+  await sidebar.locator(".heatMapping summary").click();
+  await help("热力映射方式");
+  await sidebar.locator(".heatMapping summary").click();
   await help("扩散半径");
+  await help("热力强度");
   await appearance.click();
   console.log("Click-only sidebar notes and independent controls verified");
   const network=page.waitForResponse(r=>r.url().endsWith("/api/railway/geojson"));
@@ -139,10 +142,7 @@ try {
   await logo.evaluate(el=>el.decode());
   assert.ok(await logo.evaluate(el=>el.naturalWidth>0));
   assert.equal(await page.locator(".railList .lineSwatch").count(),await routes.count());
-  const telemetry=page.locator(".railInfo label.toggle");
-  await Promise.all([page.waitForResponse(r=>r.url().endsWith("/api/railway/trains")),telemetry.click()]);
-  console.log("Train endpoint responses",trains);
-  await telemetry.click();
+  assert.equal(await page.locator(".railInfo").getByRole("checkbox").count(),0);
   await button("关闭铁路详情").click();
   const toggle=(label)=>page.getByRole("checkbox",{name:label,exact:true});
   const markers=page.waitForResponse(r=>r.url().includes("/api/markers?"));
@@ -286,10 +286,10 @@ try {
     const work=await (await area).json();
     assert.ok(work.workMs>=0 && Array.isArray(work.players));
     await page.locator(".areaWork strong").filter({hasText:"秒"}).waitFor();
-    await help("区域总工时");
+    await help("区域累计在线时长");
     assert.ok(await page.getByRole("dialog",{name:"区域统计"}).isVisible());
     await button("关闭").click();
-    await button("导出").click();
+    await button("导出选区图片").click();
     const download=page.waitForEvent("download");
     await button("生成并下载").click();
     const file=await download;
@@ -326,7 +326,7 @@ try {
   await button("轨迹回放").click();
   const headers=sidebar.locator(".sideContent > details > summary");
   const sections=await headers.evaluateAll(items=>items.map(h=>h.firstChild.nextSibling.textContent.trim()));
-  assert.deepEqual(sections,["世界与时间","地图图层","玩家","轨迹显示"]);
+  assert.deepEqual(sections,["世界与时间","回放玩家","地图图层","轨迹显示"]);
   for(const header of await headers.all()){
     await header.click();
     assert.equal(await header.evaluate(el=>el.parentElement.open),false);
@@ -388,7 +388,7 @@ try {
   await button("玩家统计").click();
   if(hasHeat){
     assert.equal(new URL((await statsReq).url()).searchParams.get("timeZone"),"Asia/Shanghai");
-    await help("每日总工时");
+    await help("每日累计在线时长");
     await page.locator(".playersTable .link").first().click();
     await help("上线时段");
     await button("关闭").click();

@@ -109,11 +109,17 @@ test("replay uses player colors, line scale and label toggles without hiding the
   assert.equal(styles(2).find(s=>s.getStroke())?.getStroke()?.getWidth(),4.5);
   const label=()=>styles(3).find(s=>s.getText())?.getText()?.getText();
   assert.equal(label(),"A");
-  const score=styles(3).find(s=>s.getText()?.getText()==="重合度 100%");
+  const score=styles(3).find(s=>s.getText()?.getText()==="铁路匹配度 100%");
   assert.equal(score?.getText()?.getFill()?.getColor(),overlapColor(100));
   scene.update(cursor,1000);
   assert.equal(label(),"A");
   scene.layers.forEach(l=>l.dispose());
+  const video=playbackLayers({...solo,labels:false},world,false);
+  video.update(cursor,1000,rail);
+  const markerStyles=video.layers[3].getSource()!.getFeatures().flatMap(f=>f.getStyle() as Style|Style[]);
+  assert.ok(markerStyles.some(s=>s.getImage()));
+  assert.ok(markerStyles.every(s=>!s.getText()));
+  video.layers.forEach(l=>l.dispose());
 });
 
 test("station and line size use the same multiplier",()=>{

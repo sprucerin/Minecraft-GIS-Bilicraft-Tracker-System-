@@ -43,6 +43,7 @@ export function useFrame({world,status,active,notify,readCamera,range,style}:Inp
     return ()=>clearTimeout(timer);
   },[settledStyle,style]);
   const paintStyle=once?style:settledStyle;
+  const previousCurve=useRef(paintStyle.curve);
   const enabled=active && !!filter && (!frozen || !!once);
   const {source,error}=useHeatFeed(filter,status,enabled,serial);
   const renderer=useRef<ReturnType<typeof liveRenderer>|undefined>(undefined);
@@ -89,10 +90,12 @@ export function useFrame({world,status,active,notify,readCamera,range,style}:Inp
 
   useLayoutEffect(()=>{
     if(!enabled || !source)return;
+    const curveChanged=previousCurve.current!==paintStyle.curve;
+    previousCurve.current=paintStyle.curve;
     const {points,names,xy}=source.data;
     const engine=renderer.current=liveRenderer(xy,paintStyle,(image,camera)=>{
-      const {picture,bounds,preview,count}=image;
-      publish({picture,camera,preview,data:{world,bounds,range,style:paintStyle,points,names,count,
+      const {picture,bounds,preview,count,histogram}=image;
+      publish({picture,camera,preview,data:{world,bounds,range,style:paintStyle,points,names,count,histogram,
         kind:"heat",at:source.at,picture:null}});
       fail("");
       if(!preview && once)request(undefined);
@@ -102,7 +105,9 @@ export function useFrame({world,status,active,notify,readCamera,range,style}:Inp
     });
     const c=once??readCamera.current?.();
     if(c?.world===world){
-      if(once)engine.finish(c);
+      // Recolor the settled grid directly. A lower-resolution preview would
+      // briefly change the histogram underneath the point being edited.
+      if(once || curveChanged)engine.finish(c);
       else engine.move(c);
     }
     return ()=>{engine.stop();renderer.current=undefined};

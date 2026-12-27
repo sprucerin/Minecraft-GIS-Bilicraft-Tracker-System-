@@ -9,7 +9,6 @@ import { viewerZone } from "./utils/api";
 import type { VisitorSummary } from "./visitor";
 import { sensitivityThreshold } from "./travel";
 import logo from "./gis.svg";
-import { version } from "../package.json";
 
 const tabs = [["heatmap", "热力图", Map], ["trajectory", "轨迹回放", Route], ["stats", "玩家统计", Users]] as const;
 
@@ -43,7 +42,7 @@ export default function VisitorApp() {
   };
   return <div className="shell visitor">
     <header className="top">
-      <div className="brand"><img src={logo} alt="" /><span>Minecraft <strong>GIS</strong><small>v{version}</small></span></div>
+      <div className="brand"><img src={logo} alt="" /><span>Minecraft <strong>GIS</strong><small>v{__MGIS_VERSION__}</small></span></div>
       <nav aria-label="主导航">{tabs.map(([id, title, Icon]) =>
         <button key={id} onClick={() => setPage(id)} aria-current={page === id ? "page" : undefined}>
           <Icon />{title}

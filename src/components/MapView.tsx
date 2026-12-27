@@ -291,7 +291,7 @@ export function MapView(p: Props) {
     if(Math.hypot(center[0]-target[0],center[1]-target[1])>view.getResolution()!*.8)view.setCenter(target);
   },[p.cursors,p.time,p.follow,mode,playback,active,world,layers.rail,layers.overlap,data.rail]);
 
-  const rail=useRail(engine,data.rail,c?.resolution??1,active && layers.rail,world,!!p.heatControl,layers.railWidth/100);
+  const rail=useRail(engine,data.rail,c?.resolution??1,active && layers.rail,world,layers.railWidth/100);
   useLayoutEffect(()=>{
     const ref=p.readScene;
     if(!ref || !active)return;

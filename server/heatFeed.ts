@@ -12,11 +12,13 @@ export async function heatFeed(file:string,s:Store,q:Request["query"],signal:Abo
   const world=label(q.world),period=String(q.timeRange??"all"),at=Date.now();
   const [from,to]=timeWindow(period,Number(q.customStartTime),Number(q.customEndTime),at);
   const rolling=period!=="all" && period!=="custom";
+  // A video needs both ends of a stay, but only within this fixed WAL snapshot.
+  const timed=period==="custom" && q.timestamps==="1";
   const {snapshotId,generation,heatRevision:revision}=s;
   const since=Number(q.since);
-  const delta=Number(q.generation)===generation && q.snapshotId===snapshotId &&
+  const delta=!timed && Number(q.generation)===generation && q.snapshotId===snapshotId &&
     Number.isSafeInteger(since) && since>=Math.max(0,revision-120) && since<=revision;
-  const names=new Map<string,number>(),stride=rolling?6:4;
+  const names=new Map<string,number>(),stride=rolling||timed?6:4;
   const chunks:Buffer[]=[];
   let block=new Float64Array(8192*stride),used=0;
   function flush(){
@@ -55,13 +57,13 @@ export async function heatFeed(file:string,s:Store,q:Request["query"],signal:Abo
       if(index===undefined){index=names.size;names.set(name,index)}
       if(used===block.length)flush();
       block[used++]=id;block[used++]=x;block[used++]=z;block[used++]=index;
-      if(rolling){block[used++]=start;block[used++]=end}
+      if(rolling || timed){block[used++]=start;block[used++]=end}
     }
     if(delta)for(const row of db.prepare("SELECT id FROM removed WHERE ver>?").iterate(since))remove(Number(row.id));
     if(generation!==s.generation)throw Error("历史记录已更改，请重新载入热力图");
     flush();
   }finally{db.close()}
-  const header:FeedHeader={snapshotId,generation,revision,delta,names:[...names.keys()],at,from,to,rolling};
+  const header:FeedHeader={snapshotId,generation,revision,delta,names:[...names.keys()],at,from,to,rolling,timed};
   const json=Buffer.from(JSON.stringify(header));
   const lead=Buffer.alloc(8+Math.ceil(json.length/8)*8);
   lead.writeUInt32LE(json.length);

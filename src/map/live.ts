@@ -3,7 +3,7 @@ import ImageTile from "ol/source/ImageTile.js";
 import { equals, getArea, getIntersection, getWidth, intersects, type Extent } from "ol/extent.js";
 import type { TileCoord } from "ol/tilecoord.js";
 import type { MapSource } from "../mapSource.ts";
-import { minecraft, toExtent, worldBounds } from "./coordinates.ts";
+import { minecraft, toExtent, worldBounds, type Bounds } from "./coordinates.ts";
 import { sourceGrid, tileURL } from "./tileGrid.ts";
 import { fetchTile, TileMissing, TileOffline, TilePause } from "./basemap.ts";
 import { surface } from "./raster.ts";
@@ -34,13 +34,13 @@ function draw(context: CanvasRenderingContext2D, area: Extent, part: Extent, ima
   context.drawImage(image,(part[0]-area[0])*scale,(area[3]-part[3])*scale,size,size);
 }
 
-export function liveBasemap(sources: MapSource[], expired: () => void, forVideo = false) {
+export function liveBasemap(sources: MapSource[], expired: () => void, forVideo = false, bounds?: Bounds) {
   const providers: Provider[] = sources.map(spec => ({spec,grid:sourceGrid(spec),retry:0}));
   // Use the finest available grid. Dynmap wins ties at native resolution.
   const primary = providers.reduce((a,b) => a.spec.scale >= b.spec.scale ? a : b);
   const {tileSize,world} = primary.spec;
   const grid = primary.grid;
-  const extent = toExtent(worldBounds(world));
+  const extent = toExtent(bounds ?? worldBounds(world));
   const covered = (area:Extent) => forVideo ? getArea(getIntersection(area,extent))>0 : intersects(area,extent);
   const stop = new AbortController();
   const minimum = grid.getResolution(grid.getMaxZoom());

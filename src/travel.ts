@@ -7,7 +7,7 @@ export type TeleportZone=import("./map/coordinates.ts").Bounds & {
 };
 export const jumpColors={speed:"#ff5252",gate:"#c47aff",displacement:"#ffdb46",zone:"#48e28c",back:"#4e9aff"};
 export type JumpKind=keyof typeof jumpColors;
-export const jumpTitles:Record<JumpKind,string>={speed:"速度与突变",gate:"星门传送",displacement:"位移判定",zone:"传送区识别",back:"/back 指令识别"};
+export const jumpTitles:Record<JumpKind,string>={speed:"速度与突变",gate:"星门传送",displacement:"位移判定",zone:"传送区识别",back:"/back 返回识别"};
 export type JumpSummary={score:number;kind:JumpKind};
 export const gateWorlds=["Paralon","HyperionVoid"] as const;
 export type GateCatalog={id:string;worlds:Partial<Record<typeof gateWorlds[number],Gate[]>>};

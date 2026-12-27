@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Activity, ChevronLeft, ChevronRight } from "lucide-react";
 import { api, errorText, fmt, instant, date, clock } from "../utils/api";
 import type { DayActivity, PersonalActivity, ServerActivity } from "../activity";
@@ -7,38 +7,52 @@ import type { OnlineSession } from "../types";
 import {duration} from "../utils/playerUtils";
 import {Help} from "./Help";
 import {WeekGrid} from "./WeekGrid";
+import {usePageVisible} from "../usePageVisible";
 
 type Details = {sessions: OnlineSession[]; activity: PersonalActivity};
 
-export function useActivity<T extends Details | ServerActivity>(period: string, zone: string, manual: number, player?: string) {
+export type ActivityRevision={players:number;rule?:number;manual:number};
+
+export function useActivity<T extends Details | ServerActivity>(period:string,scope:string,zone:string,revision:ActivityRevision,player?:string) {
   const url = "statistics/activity?" + period + "&timeZone=" + encodeURIComponent(zone)
     + (player ? "&player=" + encodeURIComponent(player) : "");
-  const [result,set] = useState<{url:string;data:T}>();
+  // Rolling start/end timestamps change on every poll. Keep the mounted charts
+  // until the new interval arrives, but never mix players or different filters.
+  const key = JSON.stringify([scope,zone,player]);
+  const [result,set] = useState<{key:string;data:T}>();
+  const visible=usePageVisible();
+  const latest=useRef(revision.players);
+  useEffect(()=>{latest.current=revision.players},[revision.players]);
   const [error,fail] = useState("");
   useEffect(() => {
+    if(!visible)return;
     const controller = new AbortController();
     const {signal} = controller;
     let timer: ReturnType<typeof setTimeout>;
     const params = new URLSearchParams(period);
-    const live = params.get("timeRange") === "all" || Number(params.get("customEndTime")) > Date.now();
+    const all=params.get("timeRange")==="all";
+    let completed:number|undefined;
     async function read() {
+      const current=latest.current;
       try {
+        if(all && completed===current)return;
         const data = await api<T>(url,{signal});
         if (!signal.aborted) {
-          set({url,data});
+          completed=current;
+          set({key,data});
           fail("");
         }
       } catch (e) {
         if (!signal.aborted) fail(errorText(e));
       } finally {
-        if (live && !signal.aborted) timer = setTimeout(read,30000);
+        if (!signal.aborted && (all || Number(params.get("customEndTime"))>Date.now())) timer = setTimeout(read,30000);
       }
     }
     fail("");
     timer = setTimeout(read,80);
     return () => { controller.abort(); clearTimeout(timer); };
-  },[url,manual,period]);
-  return {data:result?.url === url ? result.data : undefined,error};
+  },[url,key,revision.manual,revision.rule,period,visible]);
+  return {data:result?.key === key ? result.data : undefined,error};
 }
 
 const hourText = (n: number) => String(n).padStart(2,"0") + ":00";
@@ -64,7 +78,7 @@ function Calendar({days,replay}: {days: DayActivity[];replay:(day:string)=>void}
   return <section className="calendar">
     <div className="row between"><h3>活动日历</h3>
       <div className="switchPair">{(["onlineMs","activeMs"] as const).map(key =>
-        <button key={key} aria-pressed={key===mode} onClick={()=>pick(key)}>{key==="onlineMs"?"在线时间":"活跃时间"}</button>)}</div>
+        <button key={key} aria-pressed={key===mode} onClick={()=>pick(key)}>{key==="onlineMs"?"在线时长":"活跃时长"}</button>)}</div>
     </div>
     <div className="row between monthPicker">
       <button className="icon" title="上个月" disabled={!i} onClick={()=>select(months[i-1])}><ChevronLeft /></button>
@@ -103,15 +117,15 @@ export function PersonalCharts({data,zone,replay,filter,selected}: {data: Detail
   return <>
     <div className="metrics sessionMetrics">
       <div>游戏会话数<b>{fmt(count)} 次</b></div>
-      <div>平均每次时长<b>{count ? duration(sum("durationSeconds")*1000/count) : "—"}</b></div>
-      <div>平均每次里程<b>{count ? fmt(sum("distance")/count)+" 米" : "—"}</b></div>
+      <div>平均在线时长<b>{count ? duration(sum("durationSeconds")*1000/count) : "—"}</b></div>
+      <div>平均移动里程<b>{count ? fmt(sum("distance")/count)+" 米" : "—"}</b></div>
       <div>最常上线时段<b>{peak ? hourText(best)+"–"+hourText(best+1) : "暂无上线"}</b></div>
     </div>
-    {unallocatedMs>0 && <small>另有 {duration(unallocatedMs)} 的历史在线时间缺少会话明细，无法分配到日历和上线时段。</small>}
+    {unallocatedMs>0 && <small>另有 {duration(unallocatedMs)} 的历史在线时长缺少游戏会话明细，无法分配到日历和上线时段。</small>}
     <div className="personalCharts">
       <Calendar days={days} replay={replay} />
       <section>
-        <div className="row between"><h3>上线时段<Help label="上线时段">按会话实际开始的小时统计上线次数。点击小时柱筛选下方会话，再次点击取消。时段开始前已上线的会话只计重叠时长，日历活跃时间扣除已记录的挂机区间。</Help></h3><small>{zone}</small></div>
+        <div className="row between"><h3>上线时段<Help label="上线时段">按游戏会话实际开始的小时统计上线次数。点击小时柱筛选下方会话，再次点击取消。时段开始前已上线的会话只计重叠时长，日历活跃时长扣除已记录的挂机区间。</Help></h3><small>{zone}</small></div>
         <div className="hourInfo"><b>{hourText(hour)}–{hourText(hour+1)}</b><span>{fmt(arrivals[hour])} 次上线</span></div>
         <div className="hours" onPointerLeave={()=>hover(undefined)}>
           {arrivals.map((n,i)=><button key={i} aria-label={hourText(i)+" 上线 "+n+" 次"} aria-pressed={hour===i}
@@ -210,18 +224,18 @@ function Graphs({data}:{data:ServerActivity}) {
   },[data]);
   return <div className="trendGrid">
     <Trend title="在线玩家数量" series={series.presence} unit="人" color="#62dcb8" step />
-    <Trend title="每日总工时" help={"按所选时区的自然日，累加当日所有玩家在筛选时段内的在线时长。包含挂机" + (__VISITOR__ ? "" : "，排除黑名单") + "。例如两人同时在线 1 小时，共计 2 小时。"} series={series.hours} unit="小时" color="#ffba5c" />
-    <Trend title="每日总里程" series={series.distance} unit="米" color="#83bdff" />
+    <Trend title="每日累计在线时长" help={"按所选时区的自然日，累加当日所有玩家在筛选时段内的在线时长。包含挂机" + (__VISITOR__ ? "" : "，排除黑名单") + "。例如两人同时在线 1 小时，共计 2 小时。"} series={series.hours} unit="小时" color="#ffba5c" />
+    <Trend title="每日累计移动里程" series={series.distance} unit="米" color="#83bdff" />
   </div>;
 }
 
-export function ServerTrends({period,zone,manual}:{period:string;zone:string;manual:number}) {
-  const {data,error} = useActivity<ServerActivity>(period,zone,manual);
+export function ServerTrends({period,scope,zone,revision}:{period:string;scope:string;zone:string;revision:ActivityRevision}) {
+  const {data,error} = useActivity<ServerActivity>(period,scope,zone,revision);
   return <div className="panel serverTrends">
-    <div className="row between"><h2><Activity />全服趋势</h2><small>{zone}{!__VISITOR__ && " · 已排除黑名单玩家"}</small></div>
+    <div className="row between"><h2><Activity />全服统计</h2><small>{zone}{!__VISITOR__ && " · 已排除黑名单玩家"}</small></div>
     {error && <p className="warning">{error}</p>}
-    {data ? <Graphs data={data} /> : !error && <p role="status">正在汇总在线会话…</p>}
+    {data ? <Graphs data={data} /> : !error && <p role="status">正在汇总游戏会话…</p>}
     {data && <WeekGrid from={data.from} to={data.to} timeline={data.timeline} zone={zone}/>}
-    {!!data?.unallocatedMs && <small>历史累计中另有 {duration(data.unallocatedMs)} 缺少会话明细，未计入每日工时和在线时间轴。</small>}
+    {!!data?.unallocatedMs && <small>历史累计中另有 {duration(data.unallocatedMs)} 缺少游戏会话明细，未计入每日累计在线时长和在线时间轴。</small>}
   </div>;
 }

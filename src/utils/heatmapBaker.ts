@@ -1,4 +1,5 @@
-import { density } from "./density.ts";
+import { density, heatInput, type HeatMapping } from "./density.ts";
+import type { Bounds } from "../map/coordinates";
 function makeCanvas() {
   return typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(1, 1) : document.createElement("canvas");
 }
@@ -12,6 +13,7 @@ export interface BakedHeatmap {
     maxZ: number;
   };
   pointCount: number;
+  histogram?: Uint32Array;
   bakedAt: number;
   densityMs: number;
   palette: string;
@@ -23,6 +25,8 @@ export interface BakedHeatmap {
 export interface BakeHeatmapOptions {
   radius: number;
   intensity: number;
+  curve?: HeatMapping;
+  histogramBounds?: Bounds;
   colorPalette: 'thermal' | 'plasma' | 'cyberpunk' | 'emerald' | 'flame';
   world?: string;
   targetBounds?: {
@@ -181,14 +185,23 @@ export function bakeHeatmap(points: Float32Array, options: BakeHeatmapOptions): 
 
   const stampRadius=Math.max(1,Math.min(1024,Math.round(radiusBlocks*scaleX)));
   const startDensity=performance.now();
-  const field=density(points,minX,minZ,scaleX,scaleZ,canvasW,canvasH,stampRadius,options.intensity);
+  const field=density(points,minX,minZ,scaleX,scaleZ,canvasW,canvasH,stampRadius,options.intensity,options.curve);
   const densityMs=performance.now()-startDensity;
   const palette=getPaletteGradientLUT(options.colorPalette);
   if(!palette)throw Error("无法读取配色方案");
   const frame=alphaCtx.createImageData(canvasW,canvasH);
   const target=frame.data;
+  // Count non-empty pixels before color mapping, not points or output colors.
+  // Live previews extend beyond the viewport. Clip those margins away.
+  const clip=options.histogramBounds;
+  const histogram=clip ? new Uint32Array(256) : undefined;
+  const x0=clip ? (clip.minX-minX)*scaleX-.5 : 0, x1=clip ? (clip.maxX-minX)*scaleX-.5 : 0;
+  const y0=clip ? (clip.minZ-minZ)*scaleZ-.5 : 0, y1=clip ? (clip.maxZ-minZ)*scaleZ-.5 : 0;
   for(let y=0,k=0;y<canvasH;y++)for(let x=0;x<canvasW;x++,k+=4) {
-    const index=field.alpha(x,y)*4;
+    const d=field.depth(x,y);
+    if(d<=0)continue;
+    if(histogram && x>=x0 && x<x1 && y>=y0 && y<y1)histogram[heatInput(d)]++;
+    const index=field.level(d)*4;
     if(!index)continue;
     target[k]=palette[index];
     target[k+1]=palette[index+1];
@@ -205,6 +218,7 @@ export function bakeHeatmap(points: Float32Array, options: BakeHeatmapOptions): 
       maxZ
     },
     pointCount: field.count,
+    histogram,
     bakedAt: Date.now(),
     densityMs,
     palette: options.colorPalette,

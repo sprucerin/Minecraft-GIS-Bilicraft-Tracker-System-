@@ -55,16 +55,18 @@ export class TileCache {
       this.entries.delete(oldest);
     }
   }
-  async get(key: string, load: () => Promise<TileImage>, signal?: AbortSignal): Promise<TileImage> {
+  async get(key: string, load: () => Promise<TileImage>, signal?: AbortSignal, report?:(hit:boolean)=>void): Promise<TileImage> {
     signal?.throwIfAborted();
     const old = this.entries.get(key);
     if (old && old.expires > Date.now()) {
+      report?.(true);
       this.hits++;
       this.entries.delete(key);
       this.entries.set(key, old);
       if (!old.image) throw missingTile();
       return old.image;
     }
+    report?.(false);
     let job = this.jobs.get(key);
     if (job) this.merged++;
     else {

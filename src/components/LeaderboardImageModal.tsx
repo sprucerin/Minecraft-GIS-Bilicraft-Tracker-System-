@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { rankKeys, ranking, metric, titles, type Rank } from "../shared";
 import type { PlayerStats } from "../types";
 import { date, download, encode, errorText, fmt, viewerZone } from "../utils/api";
-import { getMinecraftAvatarUrl } from "../utils/playerUtils";
+import { getMinecraftAvatarUrl, rankTitles } from "../utils/playerUtils";
 import { Modal, Toggle } from "./common";
 
 export function rankValue(p: PlayerStats, k: Rank) {
@@ -61,7 +61,7 @@ export function LeaderboardImageModal({
     g.fillText("Minecraft GIS", 38, 42);
     g.font = "bold 28px system-ui";
     g.fillStyle = "#f3f6fa";
-    g.fillText(titles[key] + "   TOP 10", 38, 91);
+    g.fillText(rankTitles[key] + "   TOP 10", 38, 91);
     g.fillStyle = "#adc0d3";
     g.font = "14px system-ui";
     g.textAlign = "right";
@@ -116,8 +116,8 @@ export function LeaderboardImageModal({
       message(errorText(e));
     }
   }
-  return <Modal title="排行榜图片" close={close} wide>
-    <div className="row"><select aria-label="排行榜" value={key} onChange={e => choose(e.target.value as Rank)}>{rankKeys.map(k => <option key={k} value={k}>{titles[k]}</option>)}</select>
+  return <Modal title="生成排行榜图片" close={close} wide>
+    <div className="row"><select aria-label="排行榜" value={key} onChange={e => choose(e.target.value as Rank)}>{rankKeys.map(k => <option key={k} value={k}>{rankTitles[k]}</option>)}</select>
       <button disabled={busy} onClick={() => save(true)}>复制图片</button><button className="primary" disabled={busy} onClick={() => save(false)}>保存 PNG</button></div>
     {key.endsWith("Ratio") && <Toggle label="仅统计在线满一小时的玩家" on={filter} change={set} />}
     {note && <p>{note}</p>}<canvas className="poster" ref={canvas} />

@@ -4,14 +4,17 @@ import {api,errorText,fmt} from "../utils/api";
 import type {TileCache} from "../../server/tileCache";
 import {timings} from "../utils/performance";
 import type {monitor} from "../../server/performance";
+import {usePageVisible} from "../usePageVisible";
 
 type Report=ReturnType<ReturnType<typeof monitor>["report"]> & {tiles:ReturnType<TileCache["report"]>};
 const ms=(n?:number)=>n==null?"—":n.toFixed(2)+" ms";
 const size=(n:number)=>n>=1024**3?(n/1024**3).toFixed(2)+" GiB":n>=1024**2?(n/1024**2).toFixed(2)+" MiB":(n/1024).toFixed(1)+" KiB";
 
 export function Performance(){
+  const visible=usePageVisible();
   const [data,set]=useState<Report>(),[error,fail]=useState("");
   useEffect(()=>{
+    if(!visible)return;
     const controller=new AbortController(), {signal}=controller;
     let timer:number;
     async function read(){
@@ -23,7 +26,7 @@ export function Performance(){
     }
     void read();
     return ()=>{controller.abort();clearTimeout(timer)};
-  },[]);
+  },[visible]);
   const forecast=(days:number)=>data?.points?size(data.current*(1+days*data.added/data.points)):"—";
   return <div className="perf">
     <div className="row between"><h2><Radio/>运行状态</h2><small>服务数据每 10 秒更新 · 暂无测量时显示 —</small></div>
@@ -58,7 +61,33 @@ export function Performance(){
           <small>瓦片按服务启动后累计，其他为本页最近一次实测。热力查询含传输、解析和本地合并，密度耗时取自视野静止后的高清计算。轨迹图层含首次定位与索引构建。查看监控不会下载地图或刷新热力图。</small>
         </div>
       </div>
+      {data.traffic && <Traffic data={data.traffic}/>}
     </>}
     {!data && !error && <small>正在读取运行指标…</small>}
   </div>;
+}
+
+const hourLabel=(at:number)=>new Date(at).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false});
+function Traffic({data:{routes,hourly,started}}:{data:Report["traffic"]}){
+  const total=routes.reduce((sum,r)=>sum+r.bytes,0);
+  const requests=routes.reduce((sum,r)=>sum+r.requests,0);
+  return <section className="panel traffic">
+    <h2><Radio/>接口与出站流量</h2>
+    <small>自 {hourLabel(started)} 服务启动以来共 {requests.toLocaleString()} 次请求，发送 {size(total)}。本小时 {size(hourly.at(-1)?.bytes??0)}。</small>
+    <div className="trafficScroll">
+      <table>
+        <thead><tr>{["来源","接口","请求数","失败","平均耗时","累计发送","缓存命中率"].map(label=><th key={label}>{label}</th>)}</tr></thead>
+        <tbody>{routes.map(r=>{
+          const [role,...path]=r.key.split(" ");
+          return <tr key={r.key}><td>{role==="visitor"?"访客":"管理"}</td><td>{path.join(" ")}</td>
+            <td>{r.requests.toLocaleString()}</td><td>{r.errors}</td><td>{ms(r.meanMs)}</td><td>{size(r.bytes)}</td>
+            <td title={r.lookups?r.hits+" / "+r.lookups:undefined}>{r.lookups?fmt(100*r.hits/r.lookups)+"%":"—"}</td></tr>;
+        })}</tbody>
+      </table>
+    </div>
+    <details><summary>每小时发送量 · 最近 24 小时</summary>
+      <dl>{hourly.slice().reverse().map(h=><div key={h.at}><dt>{hourLabel(h.at)} 起</dt><dd>{size(h.bytes)}</dd></div>)}</dl>
+    </details>
+    <small>按浏览器当地时间显示。计入应用发出的响应正文，包含应用内压缩，不含响应头和代理处理。失败含请求中断与 HTTP 错误。命中率仅统计服务端参与缓存的查询和瓦片。</small>
+  </section>;
 }

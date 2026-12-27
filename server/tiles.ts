@@ -140,12 +140,12 @@ export class Maps {
       message
     };
   }
-  async image(s: Sites, key: string, d: number, x: number, z: number, signal?: AbortSignal) {
+  async image(s: Sites, key: string, d: number, x: number, z: number, signal?: AbortSignal,report?:(hit:boolean)=>void) {
     this.select(s);
     const p = this.entries.get(key);
     if (!p) throw Object.assign(Error("地图配置已更新，请刷新"), { status: 409 });
     const url = p.url(number(d, 0, p.spec.maxDepth, true), number(x, -1e9, 1e9, true), number(z, -1e9, 1e9, true));
-    return this.cache.get(url, () => this.download(url), signal);
+    return this.cache.get(url, () => this.download(url), signal,report);
   }
   private async download(url: string) {
     const r = await fetch(url, {

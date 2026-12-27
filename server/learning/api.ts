@@ -93,7 +93,7 @@ export function registerLearning(app:Express,route:Route,store:Store,file:string
   }));
   app.post("/api/learning/train",route((req,res)=>{
     if(worker)throw Error("已有训练任务");
-    if(!available())throw Error("本地训练环境未安装");
+    if(!available())throw Error("服务器未安装训练环境");
     const rule=analysis(req);
     const profile:Profile={speed:rule.speed,threshold:rule.threshold,radius:rule.radius??0,back:rule.back??0,
       displacement:Number.isFinite(rule.displacement)?rule.displacement!:null,zones:!!rule.zones};

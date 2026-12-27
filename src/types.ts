@@ -111,6 +111,10 @@ export interface ServerStatus {
   totalDataPoints: number;
   currentOnlineCount: number;
   revision: number;
+  playersRevision: number;
+  eventsRevision: number;
+  settingsRevision?: number;
+  modelRevision?: number;
   heatRevision: number;
   generation: number;
   pollCount: number;

@@ -26,7 +26,7 @@ const map = createServer((req, res) => {
   res.setHeader("Content-Type", "application/json");
   if (req.url === "/standalone/dynmap_Paralon.json") {
     res.end(JSON.stringify({ players: [{ name: "Fixture", x: 8000 + (++polls) * 10, y: 65, z: -5000 }] }));
-  } else if (req.url === "/api/v1/trains") res.end('[{"id":42}]');
+  } else if (req.url === "/api/v1/lines") res.end('[{"id":42}]');
   else if (req.url === "/standalone/dynmap_config.json") {
     res.end(JSON.stringify({ worlds: [{ name: "Paralon", maps: [{ prefix: "flat", scale: 4 }] }] }));
   } else if (req.url.startsWith("/tiles/")) {
@@ -142,7 +142,9 @@ try {
   const asset = page.data.toString().match(/src="(\/assets\/[^"]+\.js)"/)[1];
   assert.equal((await viaProxy(visitor, asset)).status, 200);
   assert.equal((await viaProxy(visitor, "/api/database/export")).status, 404);
-  assert.equal((await viaProxy(visitor, "/api/railway/trains")).data.toString(), '[{"id":42}]');
+  assert.equal((await viaProxy(visitor, "/api/railway/lines")).data.toString(), '[{"id":42}]');
+  assert.equal((await viaProxy(visitor, "/api/railway/trains")).status, 404);
+  assert.equal((await api("railway/trains")).status, 404);
   const spec = JSON.parse((await viaProxy(visitor, "/api/basemap?world=Paralon")).data).sources[0];
   const tile = await viaProxy(visitor, "/api/tiles/" + spec.key + "/0/0/0");
   assert.equal(tile.headers["content-type"], "image/png");

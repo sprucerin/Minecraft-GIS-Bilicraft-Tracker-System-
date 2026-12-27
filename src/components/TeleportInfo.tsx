@@ -36,7 +36,7 @@ export function ScoreCard({detail:d,rule,color}:{detail:ScoreDetail;rule:Analysi
   return <section className="scoreCard" aria-label="传送评分">
     <JumpScore score={d.score} threshold={rule.threshold} color={color}/>
     {d.prediction && <div className="scoreGroup">
-      <div><b>{d.prediction.mode==="tree"?"LightGBM":"自动优化"}</b><small>原规则 {d.prediction.base} 分</small></div>
+      <div><b>{d.prediction.mode==="tree"?"LightGBM":"规则自动优化"}</b><small>原规则 {d.prediction.base} 分</small></div>
       {refs && <small>星门半径 {fmt(refs.radius)} 米 · /back 半衰期 {fmt(refs.halfLife)} 秒</small>}
       {d.prediction.contributions && <>
         <small>SHAP 贡献 · 对数几率，正值支持传送，负值支持移动</small>

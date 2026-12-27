@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState, type FormEvent} from "react";
+import {usePageVisible} from "../usePageVisible";
 import {AlertTriangle, Route, Save, Trash2} from "lucide-react";
 import {worldBounds} from "../map/coordinates";
 import {validLimits,worlds,type AlertPage,type Limits,type PositionAlert} from "../positionAlerts";
@@ -29,11 +30,12 @@ function Results({app,active,limits}:{limits:Limits} & PageProps) {
   const [retry,refresh]=useState(0);
   const revision=useRef(app.status.heatRevision);
   revision.current=app.status.heatRevision;
+  const visible=usePageVisible();
+  useEffect(()=>{show(undefined)},[active,limits,before,retry,app.manual,pending]);
   useEffect(()=>{
-    if(!active || pending)return;
+    if(!visible || !active || pending)return;
     const controller=new AbortController();
     const {signal}=controller;
-    show(undefined);
     fail("");
     let timer:number;
     let seen=-1;
@@ -59,7 +61,7 @@ function Results({app,active,limits}:{limits:Limits} & PageProps) {
     }
     void read();
     return ()=>{controller.abort();clearTimeout(timer)};
-  },[active,limits,before,retry,app.manual,pending]);
+  },[active,limits,before,retry,app.manual,pending,visible]);
 
   useEffect(()=>{prepare(undefined)},[active,app.manual]);
 
@@ -91,7 +93,7 @@ function Results({app,active,limits}:{limits:Limits} & PageProps) {
   return <div className="panel alertTable">
     <div className="row between"><h2><AlertTriangle/>异常位置</h2>
       <small>{app.timeZone} · 按写入顺序倒序</small></div>
-    <small>再次点击确认后直接删除源记录，不另做备份。合并点包含整段停留，删除后按前后位置重新计算轨迹和里程。</small>
+    <small>再次点击确认后直接删除源记录，不另做备份。合并点包含整段停留，删除后按前后位置重新计算轨迹和移动里程。</small>
     {problem && <div className="row warning">{problem}<button onClick={()=>refresh(retry+1)}>重试</button></div>}
     {!problem && !page && <small role="status">正在检查历史记录…</small>}
     {page && (page.rows.length ? <div className="scroll"><table>
@@ -142,7 +144,7 @@ export function PositionAlerts({app,active}:PageProps){
   return <div className="positionAlerts">
     <form className="panel alertRules" onSubmit={save}>
       <h2><AlertTriangle/>正常坐标范围</h2>
-      <small>范围包含边界。任意一轴越界即列出该记录，两轴都越界也只计一次。规则保存在本机数据库。首次启用或更改范围时检查历史记录，之后只检查新增点。</small>
+      <small>范围包含边界。任意一轴越界即列出该记录，两轴都越界也只计一次。规则保存在服务器数据库中。首次启用或更改范围时检查历史记录，之后只检查新增点。</small>
       {worlds.map(world=>{
         const b=draft[world];
         const change=(patch:Partial<typeof b>)=>{note("");set({...draft,[world]:{...b,...patch}})};

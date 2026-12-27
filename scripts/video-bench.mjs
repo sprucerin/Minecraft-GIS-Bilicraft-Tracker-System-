@@ -58,7 +58,7 @@ try{
   await button("轨迹回放").click();
   const aside=page.locator("aside:visible");
   await aside.getByRole("checkbox",{name:"铁路与站名"}).check();
-  await aside.getByRole("checkbox",{name:"计算线路重合度"}).check();
+  await aside.getByRole("checkbox",{name:"计算铁路匹配度"}).check();
   await button("纯色").click();
   await aside.getByLabel("轨迹颜色代码").fill("#ff9955");
   assert.equal(await aside.getByLabel("轨迹色板").inputValue(),"#ff9955");
@@ -167,9 +167,10 @@ try{
         let map=0,labels=0,gold=0;
         for(let y=0;y<canvas.height;y+=2)for(let x=0;x<canvas.width;x+=2){
           const p=4*(y*canvas.width+x),[r,g,b]=[data[p],data[p+1],data[p+2]];
-          if(y>canvas.height*.2 && y<canvas.height*.8 && Math.abs(r-16)+Math.abs(g-27)+Math.abs(b-40)>25)map++;
-          if(y<canvas.height*.1 && r>170&&g>170&&b>170)labels++;
-          if(y>canvas.height*.994 && r>185&&g>105&&b<140)gold++;
+          const side=x>=canvas.width-Math.round(canvas.height*250/900);
+          if(!side && y>canvas.height*.2 && y<canvas.height*.8 && Math.abs(r-16)+Math.abs(g-27)+Math.abs(b-40)>25)map++;
+          if(side && y<canvas.height*.3 && r>170&&g>170&&b>170)labels++;
+          if(side && y>canvas.height*.96 && r>185&&g>105&&b<140)gold++;
         }
         samples.push({map,labels,gold,pts});
       }
@@ -190,7 +191,7 @@ try{
   mode="normal";
   await aside.getByLabel("铁路与站名",{exact:true}).check();
   await aside.getByLabel("地标与星门",{exact:true}).check();
-  await aside.getByLabel("轨迹尾迹").selectOption("30");
+  await aside.getByLabel("轨迹显示范围").selectOption("30");
   await button("放大").click();
   await wait(300);
   await seconds.fill("1.107");

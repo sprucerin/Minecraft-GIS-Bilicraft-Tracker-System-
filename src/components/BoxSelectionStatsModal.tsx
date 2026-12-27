@@ -59,14 +59,14 @@ export function BoxSelectionStatsModal({
   return <Modal title="区域统计" close={close} wide>
     <p className="mono">X {bounds.minX} ~ {bounds.maxX}　Z {bounds.minZ} ~ {bounds.maxZ}</p>
     <div className="areaWork">
-      <div>区域总工时<Help label="区域总工时">{ "按所选时段累加区内在线时长，包含挂机" + (__VISITOR__ ? "" : "，排除黑名单") + "。移动按直线匀速估算，传送和记录中断期间不计。下方点数仅统计非挂机记录。" }</Help></div>
+      <div>区域累计在线时长<Help label="区域累计在线时长">{ "按所选时段累加区内在线时长，包含挂机" + (__VISITOR__ ? "" : "，排除黑名单") + "。移动按直线匀速估算，传送和记录中断期间不计。下方点数仅统计非挂机记录。" }</Help></div>
       <strong>{work===undefined?"—":work>0 && work<500?"不足 1 秒":duration(work)}</strong>
     </div>
-    <div className="metrics"><div>热力点<b>{fmt(count)}</b></div><div>玩家<b>{rows.length}</b></div><div>面积（平方米）<b>{fmt(area)}</b></div><div>每区块点数<b>{(count * 256 / area).toFixed(3)}</b></div></div>
+    <div className="metrics"><div>热力点<b>{fmt(count)}</b></div><div>玩家<b>{rows.length}</b></div><div>面积（平方米）<b>{fmt(area)}</b></div><div>平均每区块点数<b>{(count * 256 / area).toFixed(3)}</b></div></div>
     <div className="row"><input placeholder="搜索玩家" value={search} onChange={e => find(e.target.value)} />
-      <select value={by} onChange={e => sort(e.target.value)}><option value="count">按记录点数</option><option value="ratio">按自身比重</option><option value="name">按名称</option></select>
-      <button onClick={() => flip(!rev)}>倒序</button><button onClick={save}>导出热力图</button></div>
-    <div className="scroll"><table><thead><tr><th>玩家</th><th>选区点数</th><th>占选区</th><th>占自身</th><th>全图点数</th><th /></tr></thead>
+      <select value={by} onChange={e => sort(e.target.value)}><option value="count">按热力点数</option><option value="ratio" title="按个人点数占比">按个人占比</option><option value="name">按名称</option></select>
+      <button onClick={() => flip(!rev)}>倒序</button><button onClick={save}>导出选区图片</button></div>
+    <div className="scroll"><table><thead><tr><th>玩家</th><th>选区点数</th><th title="该玩家在选区内的热力点数占所有玩家选区热力点数的比例">占选区总点数</th><th title="该玩家在选区内的热力点数占其全图热力点数的比例">占个人总点数</th><th>全图点数</th><th /></tr></thead>
     <tbody>{shown.map(p => <tr key={p.name}><td>{p.name} {meta.get(p.name)?.isOnline ? "●" : ""}</td><td>{p.n}</td><td>{(100 * p.n / count).toFixed(1)}%</td><td>{(100 * p.ratio).toFixed(1)}%</td><td>{p.total}</td><td><button onClick={() => replay(p.name)}>回放</button></td></tr>)}</tbody></table></div>
     {!message && !shown.length && <p>没有匹配的热力点</p>}
   </Modal>;

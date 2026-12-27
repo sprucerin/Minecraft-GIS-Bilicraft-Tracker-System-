@@ -114,11 +114,11 @@ function zoneKey(zones:ReadonlyArray<TeleportZone>){
 
 export type MileageOptions={
   days?:Days;evidence?:Map<number,ScoreDetail>;totals?:MileageSummary;
-  candidates?:Map<number,JumpSummary>;
+  candidates?:Map<number,JumpSummary>;patchFrom?:number;
   onJump?:(world:string,x:number,z:number,toX:number,toZ:number)=>void;
 };
 
-export function mileage(s:Reader,name:string,rule:TravelRule,{days,evidence,totals,onJump,candidates}:MileageOptions){
+export function mileage(s:Reader,name:string,rule:TravelRule,{days,evidence,totals,onJump,candidates,patchFrom=0}:MileageOptions){
   const key=typeof rule==="number"?"":JSON.stringify([rule.speed,rule.radius,rule.catalog?.id,
     rule.displacement,rule.zones && zoneKey(rule.zones),rule.back,rule.rail?.id,rule.model?.run.id,rule.model?.mode]);
   const firstId=Number(s.sql("SELECT id FROM points WHERE name=? ORDER BY timestamp,id LIMIT 1").get(name)?.id??0);
@@ -128,7 +128,7 @@ export function mileage(s:Reader,name:string,rule:TravelRule,{days,evidence,tota
     const threshold=typeof rule==="number"?100:rule.threshold;
     function credit(time:number,meters:number,score:number,id:number,kind:JumpKind){
       if(time<from || time>to)return;
-      if(candidates && score>=minThreshold)candidates.set(id,{score,kind});
+      if(candidates && time>=patchFrom && score>=minThreshold)candidates.set(id,{score,kind});
       if(totals){
         totals.retained+=meters;
         if(score>=threshold){totals.excluded+=meters;totals.count++}
@@ -141,9 +141,9 @@ export function mileage(s:Reader,name:string,rule:TravelRule,{days,evidence,tota
     const stream=typeof rule==="number"?undefined:scoreStream<ScoredMove>(rule,(move,detail)=>{
       const {time,meters,id,scores,offset}=move;
       scores[offset]=(kindCodes[detail.kind]<<8)|detail.score;
-      if(evidence && time>=from && time<=to && detail.score>=minThreshold)evidence.set(id,detail);
+      if(evidence && time>=patchFrom && time>=from && time<=to && detail.score>=minThreshold)evidence.set(id,detail);
       if(credit(time,meters,detail.score,id,detail.kind) && onJump)onJump(move.world,move.a.x,move.a.z,move.b.x,move.b.z);
-    },{explain:evidence?(leg,score)=>leg.time>=from && leg.time<=to && score>=minThreshold:undefined});
+    },{explain:evidence?(leg,score)=>leg.time>=patchFrom && leg.time>=from && leg.time<=to && score>=minThreshold:undefined});
     const first=moves(s,name,start,end,firstId,(data,firstTime)=>{
       const trimmed=full && firstTime>start;
       // Either all blocks of this session hit or all are rebuilt in order.

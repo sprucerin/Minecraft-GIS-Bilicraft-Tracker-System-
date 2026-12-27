@@ -5,6 +5,7 @@ import {defaultAnalysisSpeed,sensitivityThreshold,sensitivityLevel,gateWorlds,ju
 import {api} from "../utils/api";
 import {Sensitivity} from "./Sensitivity";
 import {Help} from "./Help";
+import {usePageVisible} from "../usePageVisible";
 
 type Numeric="speed"|"gate"|"displacement"|"back";
 type Optional=Exclude<JumpKind,"speed">;
@@ -13,8 +14,10 @@ const noZones:TeleportZone[]=[];
 type RailSource={id:string;worlds:string[]};
 function useSource<T extends {id:string}>(key:string,path:string,retry:number){
   const [source,receive]=useState<{key:string;data?:T}>();
+  const visible=usePageVisible();
   useEffect(()=>{
     if(!key){receive(undefined);return}
+    if(!visible)return;
     const controller=new AbortController();
     const {signal}=controller;
     let timer:number;
@@ -29,7 +32,7 @@ function useSource<T extends {id:string}>(key:string,path:string,retry:number){
     }
     void read();
     return ()=>{controller.abort();clearTimeout(timer)};
-  },[key,path,retry]);
+  },[key,path,retry,visible]);
   return key && source?.key===key?source:undefined;
 }
 
@@ -88,11 +91,11 @@ export function useTravelFilter(sourceKey:string,zones=noZones,railConfigured=fa
 export type TravelFilterState=ReturnType<typeof useTravelFilter>;
 
 const checks:Record<JumpKind,{label:string;help:string}>={
-  speed:{label:"传送过滤速度",help:"以三维位移除以上一点结束停留后的移动时间，计分间隔至少 0.25 秒。达到参考速度得 17 分，速度越高越接近 34 分。结合前后速度突变、转向和极端速度加分，连续同向移动会扣分。红色代表以速度或突变为主要依据。"},
+  speed:{label:"传送参考速度",help:"以三维位移除以上一点结束停留后的移动时间，计分间隔至少 0.25 秒。达到传送参考速度得 17 分，速度越高越接近 34 分。结合前后速度突变、转向和极端速度加分，连续同向移动会扣分。红色代表以速度或突变为主要依据。"},
   gate:{label:"星门判定半径",help:"按两端与最近星门的水平距离加分。两端靠近不同星门最强，只有一端靠近次之，两端在同一星门附近仅弱加分。越靠近半径边缘分数越低，填 0 关闭。"},
-  displacement:{label:"传送判定位移",help:"三维位移等于参考值时加 4 分，距离越远越接近 8 分。留空恢复正无穷，关闭位移加分。"},
+  displacement:{label:"传送参考位移",help:"三维位移等于传送参考位移时加 4 分，距离越远越接近 8 分。留空可关闭位移加分。"},
   zone:{label:"传送区识别",help:"按同世界的 X、Z 坐标检查起终点，包含矩形边界。两端位于不同区域加分最多，同一区域内移动仅弱加分。经过但未在区内起落不加分。"},
-  back:{label:"/back 指令识别",help:"比较本次终点和最近 8 次候选的起点，按三维距离、历史分数、顺序和时间衰减，取最强一项。换世界、离线或断点后重新计，填 0 关闭。"}
+  back:{label:"/back 返回识别",help:"比较本次终点和最近 8 次候选的起点，按三维距离、历史分数、顺序和时间衰减，取最强一项。换世界、离线或断点后重新计，填 0 关闭。"}
 };
 
 function Field({kind,filter}:{kind:JumpKind;filter:TravelFilterState}){
@@ -134,21 +137,21 @@ function Field({kind,filter}:{kind:JumpKind;filter:TravelFilterState}){
           onBlur={()=>{if(valid && next!==value)apply();setDraft(undefined)}}/>
         <span>{kind==="speed"?"米/秒":"米"}</span>
       </div>}
-    {checked && kind!=="zone" && (infinity?!Number.isFinite(value):!value) && <small>输入{infinity?"有限位移":"大于 0 的距离"}后生效</small>}
+    {checked && kind!=="zone" && (infinity?!Number.isFinite(value):!value) && <small>输入{infinity?"有效的传送参考位移":"大于 0 的距离"}后生效</small>}
   </div>;
 }
 
 export function TravelFilter({filter}:{filter:TravelFilterState}){
   const {warning,loading,retry,railWorlds}=filter;
-  return <details className="travelDisclosure">
-    <summary><ChevronRight aria-hidden/>传送过滤设置</summary>
+  return <details className="settingDisclosure travelDisclosure">
+    <summary><ChevronRight aria-hidden/>传送识别设置</summary>
     <div className="travelFilter">
       <Sensitivity value={filter.values.sensitivity} apply={filter.level}
         help="向右调高灵敏度，达到判定分数的轨迹会显示为传送并从里程中扣除。保守、标准、灵敏、最高分别对应 80、60、45、30 分。各项共同评分，虚线颜色表示主要依据，分数越高越醒目。仅影响回放和统计，不改变采集。"/>
       {filter.active?<div className="lockedModel"><b>{modes[filter.active.mode]} · 已启用</b>
         <span>使用训练时的特征设置。可调整灵敏度，或在「传送识别」中恢复手动规则。</span>
       </div>:(Object.keys(checks) as JumpKind[]).map(kind=><Field key={kind} kind={kind} filter={filter}/>)}
-      <div className="railAnalysis">铁路修正<Help label="铁路修正">自动读取已配置的铁路数据，与图层开关无关。启用时检查两端 12 米内轨道的距离、双向走向、连通性和所需速度，最多抵扣 36 分。数据缺失时该项为 0 分。</Help>
+      <div className="railAnalysis">铁路匹配修正<Help label="铁路匹配修正">自动读取已配置的铁路数据，与图层开关无关。启用时检查两端 12 米内轨道的距离、双向走向、连通性和所需速度，最多抵扣 36 分。数据缺失时该项为 0 分。</Help>
         <span>{railWorlds?.length?railWorlds.join(" · "):loading?"读取中":"未启用"}</span></div>
       {warning && <small role="status">{warning}{!loading && <button type="button" onClick={retry}>重试</button>}</small>}
     </div>

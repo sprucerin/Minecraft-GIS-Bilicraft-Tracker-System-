@@ -19,7 +19,7 @@ export async function fetchTile(url: string, signal: AbortSignal, cache?: Map<st
   const abort = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
   let blob = cache?.get(url);
   if (!blob) {
-    const response = await fetch(url, { signal: abort, cache: cache ? "no-cache" : "default" });
+    const response = await fetch(url, { signal: abort });
     if (response.status === 204 || response.status === 404) throw new TileMissing("缺少瓦片");
     if (response.status === 409) throw new TilePause("地图配置已更新，请重试");
     if ([429,503].includes(response.status)) throw new TilePause("地图服务繁忙，请稍后继续");

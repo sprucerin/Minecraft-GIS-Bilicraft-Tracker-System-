@@ -10,7 +10,7 @@ import { groupLayers } from "../map/playback";
 import { TravelFilter } from "./TravelFilter";
 import { Sensitivity } from "./Sensitivity";
 import { jumpColors, jumpTitles, type JumpKind } from "../travel";
-import { useStatistics } from "./useStatistics";
+import { useReplayRanking } from "./useReplayRanking";
 import { ReplayPlayers } from "./ReplayPlayers";
 import {useReplay} from "./useReplay";
 import {Timeline} from "./Timeline";
@@ -55,7 +55,7 @@ export function TrajectoryViewer({
   const [inspecting,inspect]=useState(false);
   const [video,exportVideo]=useState<ReplayJob>();
   const readScene=useRef<(()=>SceneView)|null>(null);
-  const {players:ranked,status:rankStatus}=useStatistics(app,active,{kind:"all",start:"",end:""});
+  const ranked=useReplayRanking(app,active);
   const names=useMemo(()=>roster.map(p=>p.name),[roster]);
   const multi=roster.length>1;
   const single=roster.length===1 ? roster[0].name : undefined;
@@ -177,7 +177,7 @@ export function TrajectoryViewer({
     exportVideo({...scene,layers,records,style,follow:followIndex,axis,...timingResult});
   };
   const sidebar=useMemo(()=>
-    <Sidebar title="轨迹回放" icon={<Route/>} footer={<div className="replayExports">
+    <Sidebar collapsible title="轨迹回放" icon={<Route/>} footer={<div className="replayExports">
       {!__VISITOR__ && <button disabled={app.travel.loading || !tracks.some(t=>t.rows.length)} onClick={save}><Download/>导出 GPX</button>}
       <button disabled={app.travel.loading || !timingResult} onClick={openVideo}><Video/>导出视频</button>
     </div>}>
@@ -188,8 +188,8 @@ export function TrajectoryViewer({
           if(point)move(point.timestamp);
         }
       }}/>
+      <ReplayPlayers recolor={(name,tint)=>setRoster(r=>r.map(p=>p.name===name?{name,tint}:p))} players={ranked} roster={roster} toggle={name=>changeRoster(togglePlayer(roster,name))}/>
       <LayerList layers={layers} set={setLayers} replay/>
-      <ReplayPlayers recolor={(name,tint)=>setRoster(r=>r.map(p=>p.name===name?{name,tint}:p))} players={rankStatus?players:ranked} roster={roster} toggle={name=>changeRoster(togglePlayer(roster,name))}/>
       <details className="group trackSettings" open><summary><SlidersHorizontal/>轨迹显示</summary>
         {multi ? <small>按玩家颜色显示，共用完整时间轴。</small> : <>
           <div className="choices trackModes">
@@ -197,6 +197,7 @@ export function TrajectoryViewer({
           </div>
           {mode==="solid" ? <div className="row between">轨迹颜色<ColorField label="轨迹" value={solid} change={setSolid}/></div> : solo && <TrackLegend scale={solo.scale}/>}
         </>}
+        <StrokePad label="轨迹" width={trackWidth} alpha={trackAlpha} change={(trackWidth,trackAlpha)=>setLayers(l=>({...l,trackWidth,trackAlpha}))}/>
         {!__VISITOR__ && "settings" in app && <TravelFilter filter={app.travel}/>}
         {visitorFilter && <div className="visitorSensitivity">
           <Sensitivity value={visitorFilter.sensitivity} apply={visitorFilter.level}
@@ -205,16 +206,15 @@ export function TrajectoryViewer({
             <button type="button" disabled={!visitorFilter.customized} onClick={()=>visitorFilter.level()}>恢复默认</button>
           </div>
         </div>}
-        <StrokePad label="轨迹" width={trackWidth} alpha={trackAlpha} change={(trackWidth,trackAlpha)=>setLayers(l=>({...l,trackWidth,trackAlpha}))}/>
         <label>镜头跟随<select value={follow} onChange={e=>watch(e.target.value)}>
           <option value="">自由浏览</option>
-          {multi && <option value="*">同世界全部玩家</option>}
+          {multi && <option value="*">当前世界的已选玩家</option>}
           {names.map(n=><option key={n}>{n}</option>)}
         </select></label>
-        <label>轨迹尾迹<select value={trail} onChange={e=>display(e.target.value as Trail)}>
+        <label>轨迹显示范围<select value={trail} onChange={e=>display(e.target.value as Trail)}>
           {Object.entries(trailOptions).map(([v,n])=><option key={v} value={v}>{n}</option>)}
         </select></label>
-        {!!Number(trail)&&<Toggle label="尾迹逐渐消退" on={fade} change={dim}/>}
+        {!!Number(trail)&&<Toggle label="尾迹渐隐" on={fade} change={dim}/>}
         <Toggle label="显示传送连线" on={showTeleports} change={toggleTeleports} />
         {showTeleports && <div className="jumpLegend" aria-label="传送连线图例">
           {(Object.keys(jumpColors) as JumpKind[]).map(kind=><span key={kind}>
@@ -226,12 +226,12 @@ export function TrajectoryViewer({
         {!multi && <Toggle label="跳过离线时间" on={trim} change={trimOffline} />}
         {tracks.map(({name,rows,figures,scale})=>rows.length>0 && <div className="summary" key={name}>
           {multi && <><b style={{color:scale.tint}}>{name}</b><br/></>}
-          里程 {fmt(figures.dist)} 米 · {fmt(rows.length)} 点 · {world}<br />海拔 {figures.min} ~ {figures.max} 米<br />
+          移动里程 {fmt(figures.dist)} 米 · {fmt(rows.length)} 个轨迹点 · {world}<br />海拔 {figures.min} ~ {figures.max} 米<br />
           {!multi && <>{trim?"在线时间轴":"完整时间轴"} {formatDurationChinese(Math.floor(axis.length/1000))}<br /></>}
-          有效时长 {formatDurationChinese(Math.floor(figures.ms / 1000))}<br />均速 {fmt(figures.kmh)} km/h · {fmt(figures.kmh / 3.6)} 米/秒</div>)}
+          有效轨迹时长 {formatDurationChinese(Math.floor(figures.ms / 1000))}<br />均速 {fmt(figures.kmh)} km/h · {fmt(figures.kmh / 3.6)} 米/秒</div>)}
       </details>
     </Sidebar>
-  ,[app.travel,ranked,rankStatus,players,roster,world,range,app.timeZone,layers,tracks,mode,solid,trim,showTeleports,smooth,speed,trail,follow,fade,axis,playing,current?.world,rate,seconds]);
+  ,[app.travel,ranked,players,roster,world,range,app.timeZone,layers,tracks,mode,solid,trim,showTeleports,smooth,speed,trail,follow,fade,axis,playing,current?.world,rate,seconds]);
   return <div className="workbench">{sidebar}
     <div className="playArea">
       <MapView readScene={readScene} focus={focus} enableRail={()=>setLayers(l=>({...l,rail:true}))} switchWorld={w=>{watch("");dimension(w)}} world={world} active={active} empty={!players.length} layers={layers} app={app}
@@ -239,7 +239,7 @@ export function TrajectoryViewer({
         message={error || (loading?"正在读取轨迹…":"")}>
         {!canPlay && !loading && <div className="empty"><div className="emptyIcon"><Route /></div><h1>{!players.length?"还没有玩家轨迹":!roster.length?"选择回放玩家":"当前条件下没有轨迹"}</h1>
           <p>{!players.length?(__VISITOR__?"有新的玩家轨迹时，回放列表会自动更新。":"导入数据后即可查看玩家的移动路径。"):!roster.length?"在侧栏选择一名或多名玩家。":"可以调整时间范围。"}</p></div>}
-        {canPlay && !tracks.some(t=>t.rows.length) && <span className="emptyNote">当前世界没有轨迹，请切换维度</span>}
+        {canPlay && !tracks.some(t=>t.rows.length) && <span className="emptyNote">当前世界没有轨迹，请切换世界</span>}
       </MapView>
       <div className="playerStrip">
         <div className="row between"><b>{canPlay?instant(time):"等待数据"}</b>
@@ -247,7 +247,7 @@ export function TrajectoryViewer({
             const f=atTime(r.trajectory,time,speed,smooth);
             return <small key={r.name} style={{color:roster[k].tint}}>{r.name} · {!f || f.gap?"无定位":f.world+" · "+(f.idle?"挂机":fmt(speedAt(r.trajectory,f,speed))+" 米/秒")+" · 海拔 "+fmt(f.y)+" 米"}</small>;
           })}</div>:<span>{current && (current.gap?interruption:current.world+" · X "+current.x+"　Z "+current.z+" · 海拔 "+current.y+" 米 · "+fmt(v)+" 米/秒"+(current.idle?" · 挂机 "+Math.floor((time-current.p.timestamp)/1000)+" 秒":""))}</span>}
-          {!multi&&<small>双维度 {current?i+1:0} / {soloRows?.length??0}</small>}
+          {!multi&&<small>全部世界 {current?i+1:0} / {soloRows?.length??0}</small>}
         </div>
         {canPlay && <Timeline key={reset} roster={roster} lanes={lanes} axis={axis} time={time} move={move} range={setPeriod}/>}
         <div className="row between controls"><div className="row">

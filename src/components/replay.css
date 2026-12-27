@@ -13,10 +13,10 @@
 .trackSettings .summary+.summary {padding-top:10px;border-top:1px solid var(--line)}
 .roster button,.timeLegend button,.timeRangeAction button {font-size:12px;padding:3px 7px;min-height:26px;height:auto}
 .liveRoster {display:flex;flex-wrap:wrap;gap:3px 14px}
-.visitTip {position:absolute;background:#0e1929f5;padding:8px;z-index:7;border:1px solid #476387;border-radius:12px;box-shadow:0 6px 24px #02070f66;max-width:min(100%,290px);max-height:min(278px,95%);overflow:auto;font-size:12px}
+.visitTip {position:absolute;background:var(--surface);padding:8px;z-index:7;border:1px solid #476387;border-radius:12px;box-shadow:0 6px 24px #02070f66;max-width:min(100%,290px);max-height:min(278px,95%);overflow:auto;font-size:12px}
 .visitTip:not(.fixed){pointer-events:none}
 .visitTip>button:not(.icon){display:grid;justify-items:start;gap:3px;width:100%;margin:4px 0;background:transparent;border:0;text-align:left;white-space:normal;font-size:12px;padding:6px}
-.visitTip.fixed button:hover{background:#25384d}
+.visitTip.fixed button:hover{background:var(--bg)}
 .timeEditor{display:grid;gap:4px;min-width:0;margin:4px 0 7px}
 .timeLegend>div,.timeLegend small,.timeRangeAction{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .timeLegend small{margin-right:6px;font-size:11px}
@@ -59,8 +59,8 @@
 .jumpLegend small{width:100%;font-size:12px}
 .replayExports,.timingFields,.timingFields label,.videoSave,.videoStatus{display:flex;gap:8px}
 .replayExports button{flex:1 1 0;padding-inline:5px;gap:6px;min-width:0}
-.replayExports button:last-child{color:var(--gold);border-color:#806035;background:#332a21}
-.replayExports button:last-child:hover:not(:disabled){background:#463522}
+.replayExports button:last-child{color:var(--gold);border-color:#806035;background:var(--surface)}
+.replayExports button:last-child:hover:not(:disabled){background:var(--surface)}
 .playerStrip .controls,.timingFields{flex-wrap:wrap}
 .timingFields{align-items:center;gap:12px}
 .timingFields label{flex-direction:row;align-items:center;gap:6px;color:var(--sub);font-size:13px}
@@ -72,6 +72,10 @@
 .videoRange strong{font-size:14px;color:var(--gold);font-weight:600;overflow-wrap:anywhere}
 .videoRange small{display:block;margin-top:6px}
 .videoRange .row{flex-wrap:wrap}
+.heatModes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;background:var(--field);border-radius:10px}
+.heatModes button{border:1px solid transparent;background:transparent;color:var(--sub);padding-inline:3px;font-size:13px;font-weight:600}
+.heatModes button[aria-pressed=true]{color:var(--green);border-color:#37605d;background:var(--surface)}
+.modeHint{line-height:1.55;margin-top:-5px}
 .videoSave,.videoStatus{flex-direction:column;min-width:0}
 .videoSave button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .videoStatus{font-size:13px;color:var(--green)}

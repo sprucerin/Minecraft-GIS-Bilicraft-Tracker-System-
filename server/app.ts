@@ -12,7 +12,8 @@ import { Backups, snapshot, restore } from "./backup.ts";
 import { monitor } from "./performance.ts";
 import { Poller } from "./poll.ts";
 import { settings, label, object, teleportZones } from "./validation.ts";
-import { heatmap, trajectory, leaderCSV, statistics, activity } from "./queries.ts";
+import { heatmap, leaderCSV } from "./queries.ts";
+import {eventPage,readStats,replayPacket} from "./readViews.ts";
 import { Maps } from "./tiles.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { deleteAlert, positionAlerts, setRules } from "./positionAlerts.ts";
@@ -52,6 +53,7 @@ export function createApp(dir: string) {
     stopping = false,
     retry = 0;
   app.disable("x-powered-by");
+  app.use(stats.http.observe("admin"));
   app.use("/api", localOnly, (req, res, next) => {
     if (maintenance && req.method !== "GET") return void res.status(409).json({
       error: "数据库维护中，请稍后重试"
@@ -92,18 +94,22 @@ export function createApp(dir: string) {
   }));
   const stopLearning=registerLearning(app,route,store,file,library,travelRule);
   app.get("/api/performance",(_req,res)=>{res.json({...stats.report(), tiles:maps.cache.report()})});
-  app.get("/api/status", (_req, res) => {
+  let observedModel=library.deployed,modelRevision=1;
+  app.get("/api/status", (req, res) => {
     const {
       autoTrack,
       autoBackupEnabled,
       autoBackupIntervalHours
     } = store.cfg;
     const counts = store.counts();
+    const sameGeneration=Number(req.query.generation)===store.generation;
+    if(observedModel!==library.deployed){observedModel=library.deployed;modelRevision++}
     res.json({
-      settings: store.cfg,
+      settings: sameGeneration && Number(req.query.settingsRevision)===store.settingsRevision ? undefined : store.cfg,
       status: {
         snapshotId: store.snapshotId,
-        analysisModel:library.active,
+        modelRevision,
+        analysisModel:sameGeneration && Number(req.query.modelRevision)===modelRevision?undefined:library.active,
         positionLimits:store.get("positionLimits",null),
         mapId: createHash("sha256").update(JSON.stringify([store.cfg.targetUrl, store.cfg.railwayUrl])).digest("hex"),
         isMonitoring: autoTrack && !maintenance,
@@ -121,18 +127,16 @@ export function createApp(dir: string) {
         lastAutoBackupTime: backups.last || null,
         lastAutoBackupFilename: backups.filename,
         revision: store.revision,
+        playersRevision:store.playersRevision, eventsRevision:store.eventsRevision, settingsRevision:store.settingsRevision,
         heatRevision: store.heatRevision,
         generation: store.generation
       }
     });
   });
-  app.get("/api/players", (_req, res) => {
-    res.json(stats.read("玩家列表",()=>store.all().sort((a, b) => b.lastSeen - a.lastSeen)));
-  });
   app.get("/api/analysis/rail",route(async (_,res)=>res.json(await analysis.loadRail(store.cfg.railwayUrl))));
   app.get("/api/analysis/gates",route(async (_,res)=>res.json(await analysis.load(store.cfg.targetUrl))));
-  app.get("/api/statistics", (req, res) => {
-    res.json(stats.read("时段统计",()=>statistics(store, req.query, travelRule(req.query))));
+  for(const path of ["/api/statistics","/api/statistics/activity","/api/statistics/replay"])app.get(path,(req,res)=>{
+    readStats(store,stats,"admin",req,res,travelRule(req.query));
   });
   app.post("/api/position-alerts/rules",route((req,res)=>{
     res.json(setRules(store,req.body?.limits,req.body?.initial===true));
@@ -147,9 +151,6 @@ export function createApp(dir: string) {
     if(String(req.body?.point?.id)!==req.params.id)throw Error("记录编号不匹配");
     res.json({deleted:deleteAlert(store,req.body)});
   }));
-  app.get("/api/statistics/activity", (req, res) => {
-    res.json(stats.read("活动统计",()=>activity(store, req.query, travelRule(req.query))));
-  });
   app.get("/api/live", (_req, res) => {
     const players = store.online();
     res.json({
@@ -162,7 +163,7 @@ export function createApp(dir: string) {
     if (!store.find(req.params.name)) return void res.status(404).json({
       error: "找不到该玩家"
     });
-    res.json(stats.read("玩家轨迹",()=>trajectory(store, req.params.name, req.query, travelRule(req.query))));
+    res.json(stats.read("玩家轨迹",()=>replayPacket(store,req.params.name,req.query,travelRule(req.query),"admin")));
   });
   app.get("/api/player/:name/uuid", route(async (req, res) => {
     const name = label(req.params.name),
@@ -183,7 +184,7 @@ export function createApp(dir: string) {
   }));
   app.get("/api/heatmap/teleports",route(async (req,res)=>{
     const rule=travelRule(req.query);
-    if(!rule)throw Error("缺少传送判定设置");
+    if(!rule)throw Error("缺少传送识别设置");
     const controller=new AbortController();
     res.once("close",()=>controller.abort());
     const groups=await stats.readAsync("传送起终点",()=>jumpEndpoints(store,rule,controller.signal));
@@ -196,9 +197,7 @@ export function createApp(dir: string) {
   app.get("/api/events", (req, res) => {
     const limit = Math.min(500, Math.max(1, Math.trunc(Number(req.query.limit) || 80)));
     const events = store.sql("SELECT json FROM events ORDER BY seq DESC LIMIT ?").all(limit).map(x => JSON.parse(String(x.json)));
-    res.json({
-      events
-    });
+    res.json(eventPage(events,req.query.after));
   });
   app.delete("/api/players/:name", (req, res) => {
     store.remove(label(req.params.name), "delete");
@@ -244,7 +243,7 @@ export function createApp(dir: string) {
       teleportZones: store.cfg.teleportZones,
       blacklist: store.cfg.blacklist
     }, store.cfg);
-    if(next.autoBackupSlots<previousSlots && backups.running)throw Error("正在备份，请稍后调整槽位");
+    if(next.autoBackupSlots<previousSlots && backups.running)throw Error("正在备份，请稍后调整自动备份保留份数");
     if (next.maxHistoryPointsPerPlayer < store.cfg.maxHistoryPointsPerPlayer) {
       await change("before-trim", () => store.configure(next));
     } else {

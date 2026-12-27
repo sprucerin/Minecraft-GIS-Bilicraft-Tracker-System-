@@ -1,5 +1,5 @@
 import type { PlayerStats, PlayerSortOption, SortOrder } from "../types";
-import { metric } from "../shared.ts";
+import { metric, titles } from "../shared.ts";
 export const PINNED_PLAYERS_STORAGE_KEY = "bilicraft_pinned_players";
 
 export function getPinnedPlayers(): string[] {
@@ -53,8 +53,11 @@ export function isPlayerPinned(playerName: string, pinnedList?: string[]): boole
 
 export const playerColumns: Record<PlayerSortOption,string> = {
   name:"玩家", status:"状态", onlineTime:"在线时长", activeTime:"活跃时长", afkTime:"挂机时长",
-  activeRatio:"活跃率", distance:"里程", pointsCount:"点数", sessionCount:"游戏会话数", lastSeen:"最后记录"
+  activeRatio:"活跃占比", distance:"移动里程", pointsCount:"轨迹点数", sessionCount:"游戏会话数", lastSeen:"最后记录"
 };
+
+// Keep the CSV headers and file names based on the original titles.
+export const rankTitles = { ...titles, distance: playerColumns.distance };
 
 function sortValue(p: PlayerStats, key: Exclude<PlayerSortOption,"name">) {
   switch (key) {

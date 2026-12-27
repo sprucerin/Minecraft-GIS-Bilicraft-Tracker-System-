@@ -44,7 +44,7 @@ export function symbols(kind: "markers" | "radar") {
         radius, fill: new Fill({ color }), stroke: new Stroke({ color:"#101926", width:1.6 }), declutterMode: "none"
       }) }));
       const dot = dots.get(color)!;
-      if (kind !== "radar" && resolution > 1 / .065) return dot;
+      if (!feature.get("label") || (kind !== "radar" && resolution > 1 / .065)) return dot;
       text.setText(feature.get("label"));
       text.getFill()!.setColor(color);
       return [dot, label];

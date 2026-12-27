@@ -3,12 +3,12 @@
 .sideFoot button {width:100%}
 .placeSearch{position:relative;z-index:6}
 .placeSearch>svg {z-index:1;position:absolute;left:11px;top:11px;color:var(--sub);width:16px;height:16px;pointer-events:none}
-.placeSearch input[type=search] {height:38px;padding-left:34px;font-size:13px;width:100%;background:#0e1723ed}
+.placeSearch input[type=search] {height:38px;padding-left:34px;font-size:13px;width:100%;background:var(--bg)}
 .topSearch{position:absolute;top:26px;left:55%;transform:translateX(-50%);width:min(33%,370px)}
-.placeResults,.measurePanel {padding:10px;background:#101b29fa;border:1px solid #3c516a;border-radius:12px;box-shadow:0 10px 24px #02070f66}
+.placeResults,.measurePanel {padding:10px;background:var(--surface);border:1px solid #3c516a;border-radius:12px;box-shadow:0 10px 24px #02070f66}
 .placeResults {position:absolute;top:calc(100% + 6px);width:100%;max-height:min(350px,48vh);overflow:auto}
 .placeResults button {width:100%;background:transparent;display:grid;justify-content:start;text-align:left;overflow-wrap:anywhere;white-space:normal;gap:2px;border:none}
-.placeResults button:is(.highlight,:hover){background:#23374c;color:#ffd69e}
+.placeResults button:is(.highlight,:hover){background:var(--bg);color:#ffd69e}
 .measurePanel{position:absolute;z-index:4;right:80px;top:82px;display:grid;gap:8px;max-width:min(362px,calc(100% - 88px));font-size:13px}
 .measurePanel .row {gap:4px;flex-wrap:wrap}
 .measurePanel button {font-size:12px;padding:6px 9px}
@@ -30,7 +30,7 @@
   .sideFoot{padding:9px 16px}
 }
 
-.map.mapped .empty{top:auto;bottom:55px;gap:6px;max-width:360px;padding:12px;transform:translateX(-50%);background:#101b29ed;border-radius:12px}
+.map.mapped .empty{top:auto;bottom:55px;gap:6px;max-width:360px;padding:12px;transform:translateX(-50%);background:var(--surface);border-radius:12px}
 .map.mapped .emptyIcon{display:none}
 .map.mapped .empty h1{font-size:15px}
 .map.mapped .empty p{font-size:12px}
@@ -40,7 +40,7 @@
 .railInfo{
   display:flex;flex-direction:column;gap:10px;position:absolute;top:calc(100% + 10px);left:0;
   width:min(336px,calc(100cqw - 90px));max-height:calc(100dvh - 360px);
-  border:1px solid #3c516a;border-radius:12px;padding:14px;background:#101b29fa;
+  border:1px solid #3c516a;border-radius:12px;padding:14px;background:var(--surface);
   box-shadow:0 12px 32px #050b154d;color:var(--fg);font-size:14px
 }
 .railInfo .row{gap:10px}
@@ -53,14 +53,13 @@
   padding:8px;white-space:normal;overflow-wrap:anywhere;gap:10px
 }
 .railList .lineName{min-width:0;text-wrap:pretty}
-.railList button:hover{background:#203348}
+.railList button:hover{background:var(--bg)}
 .railTitle,.lineBadge,.systemLogo{display:inline-flex;align-items:center;gap:9px}
 .lineBadge{flex:none}
-.systemLogo{width:26px;height:26px;justify-content:center;background:#f1f5f9;border-radius:6px;overflow:hidden;color:#1e3348;font-weight:700}
+.systemLogo{width:26px;height:26px;justify-content:center;background:var(--bg);border-radius:6px;overflow:hidden;color:var(--fg);font-weight:700}
 .systemLogo img{width:100%;height:100%;object-fit:contain}
 .lineSwatch{width:18px;height:6px;border-radius:4px;box-shadow:0 0 0 1px #ffffff42}
 .railInfo .serviceCount{color:var(--sub);font-variant-numeric:tabular-nums}
-.railList svg{flex-shrink:0}
 .railList i{height:11px;width:11px;flex-shrink:0;border:3px solid;border-radius:50%;background:#eef6ff}
 @container(max-width:630px){
   .railInfo{top:105px;max-height:min(50vh,320px)}

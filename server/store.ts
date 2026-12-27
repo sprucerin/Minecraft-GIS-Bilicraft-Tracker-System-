@@ -51,6 +51,34 @@ export class Store {
   cfg: MonitorSettings;
   cache = new Map<string, StatementSync>();
   revision = 1;
+  playersRevision = 1;
+  eventsRevision = 1;
+  publicEventsRevision = 1;
+  settingsRevision = 1;
+  // Only committed player names enter the delta log. Destructive edits also
+  // replace the snapshot, so a client can never merge past a deletion.
+  private readonly changes: {version:number; names:Set<string>}[] = [];
+  private changeCount = 0;
+  private dirty = new Set<string>();
+  changedPlayers(since:number, generation:number) {
+    if (generation!==this.generation || !Number.isSafeInteger(since) || since>this.playersRevision ||
+        since<(this.changes[0]?.version ?? this.playersRevision+1)-1) return;
+    const names=new Set<string>();
+    for (const delta of this.changes) if(delta.version>since) for(const name of delta.names)names.add(name);
+    return names;
+  }
+  private publishPlayers(reset:boolean) {
+    if(reset || this.dirty.size>4096){
+      this.changes.length=0;
+      this.changeCount=0;
+      this.playersRevision++;
+    }else if(this.dirty.size){
+      this.changes.push({version:++this.playersRevision,names:this.dirty});
+      this.changeCount+=this.dirty.size;
+      while(this.changes.length>120 || this.changeCount>4096)this.changeCount-=this.changes.shift()!.names.size;
+    }
+    this.dirty=new Set();
+  }
   heatRevision = 1;
   generation = Date.now();
   pointCount = 0;
@@ -120,6 +148,8 @@ export class Store {
     const state = {
       cfg: this.cfg,
       revision: this.revision,
+      eventsRevision:this.eventsRevision,
+      publicEventsRevision:this.publicEventsRevision,
       heatRevision: this.heatRevision,
       generation: this.generation,
       pointCount: this.pointCount
@@ -128,10 +158,13 @@ export class Store {
     try {
       const value = fn();
       this.db.exec("COMMIT");
+      this.publishPlayers(state.generation!==this.generation);
+      if(state.cfg!==this.cfg)this.settingsRevision++;
       this.revision++;
       return value;
     } catch (e) {
       if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      this.dirty.clear();
       Object.assign(this, state);
       throw e;
     }
@@ -146,6 +179,8 @@ export class Store {
       world
     });
     this.sql("INSERT INTO events(json) VALUES(?)").run(json);
+    this.eventsRevision++;
+    if(type.startsWith("player_"))this.publicEventsRevision++;
     this.sql("DELETE FROM events WHERE seq <= (SELECT max(seq)-500 FROM events)").run();
   }
   all() {
@@ -154,11 +189,18 @@ export class Store {
   online() {
     return this.sql("SELECT json FROM players WHERE json_extract(json,'$.isOnline')=1").all().map(row => JSON.parse(String(row.json)) as Player);
   }
+  private counted?:{revision:number;total:number;online:number};
   counts() {
-    return {
+    if(!this.db.isTransaction && this.counted?.revision===this.playersRevision){
+      const {total,online}=this.counted;
+      return {total,online};
+    }
+    const result={
       total: Number(this.sql("SELECT count(*) n FROM players").get()!.n),
       online: Number(this.sql("SELECT count(*) n FROM players WHERE json_extract(json,'$.isOnline')=1").get()!.n)
     };
+    if(!this.db.isTransaction)this.counted={revision:this.playersRevision,...result};
+    return result;
   }
   find(name: string): Player | undefined {
     const row = this.sql("SELECT json FROM players WHERE name=?").get(name);
@@ -166,6 +208,8 @@ export class Store {
   }
   put(p: Player) {
     this.sql("INSERT INTO players VALUES(?,?) ON CONFLICT(name) DO UPDATE SET json=excluded.json").run(p.name, JSON.stringify(p));
+    this.dirty.add(p.name);
+    if(!this.db.isTransaction)this.publishPlayers(false);
   }
   last(name: string) {
     const row = this.sql("SELECT " + fields + " FROM points WHERE name=? ORDER BY timestamp DESC,id DESC LIMIT 1").get(name);
@@ -195,6 +239,8 @@ export class Store {
     for (const p of this.online()) this.closeSession(p, log);
   }
   resetVersion() {
+    this.eventsRevision++;
+    this.publicEventsRevision++;
     this.set("snapshotId", randomUUID());
     this.generation = Math.max(Date.now(), this.generation + 1);
     this.heatRevision++;
@@ -353,16 +399,20 @@ export class Store {
   }
   poll(samples: Observation[]) {
     this.tx(() => {
-      this.heatRevision++;
       const blocked = new Set(this.cfg.blacklist.map(n => n.toLowerCase()));
       const seen = new Set<string>();
+      let heatChanged=false;
       for (const row of samples) {
         if (blocked.has(row.name.toLowerCase()) || seen.has(row.name)) continue;
+        if(!heatChanged && !row.hidden && isValidCoordinate(row.x,row.z,row.world)){
+          this.heatRevision++;
+          heatChanged=true;
+        }
         seen.add(row.name);
         this.observe(row, this.cfg);
       }
       for (const p of this.online()) if (!seen.has(p.name)) this.closeSession(p);
-      this.sql("DELETE FROM removed WHERE ver<?").run(this.heatRevision - 120);
+      if(heatChanged)this.sql("DELETE FROM removed WHERE ver<?").run(this.heatRevision - 120);
     });
   }
 }

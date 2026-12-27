@@ -91,10 +91,10 @@ export function HeatmapExportModal({
       report("");
     }
   }
-  return <Modal title="导出热力图" close={close}>
+  return <Modal title="导出图片" close={close}>
     <fieldset disabled={!!progress}>
     <label>导出范围<select value={mode} onChange={e => setMode(e.target.value)}>
-      <option value="view">当前视野</option><option value="full">完整世界</option>
+      <option value="view">当前视野</option><option value="full">全图范围</option>
       <option value="box" disabled={!box}>地图框选区域</option><option value="custom">手动坐标</option>
     </select></label>
     {mode === "custom" && <div className="fields">{(["minX", "maxX", "minZ", "maxZ"] as const).map(k => <label key={k}>{k}
@@ -102,7 +102,7 @@ export function HeatmapExportModal({
             ...area,
             [k]: +e.target.value
           })} /></label>)}</div>}
-    <div className="fields"><label>米 / 像素<input type="number" min={minimum} step={native ? .25 : .5} value={bpp || ""} onChange={e => setSizes({...sizes, [sizeKey]:+e.target.value})} /></label>
+    <div className="fields"><label>地图精度（米/像素）<input type="number" min={minimum} step={native ? .25 : .5} value={bpp || ""} onChange={e => setSizes({...sizes, [sizeKey]:+e.target.value})} /></label>
       <label>格式<select value={format} onChange={e => formatAs(e.target.value)}><option value="png">PNG</option><option value="jpeg">JPEG</option></select></label></div>
     <p>{ready ? `${fmt(width)} × ${fmt(height)} px · 实际 ${ratio.toFixed(2)} 米/像素 · 画布约 ${Math.ceil(width * height / 262144)} MiB` : "请检查坐标和分辨率"}</p>
     {actual > bpp && <small>已按画布尺寸与像素上限自动调整比例。</small>}
@@ -111,7 +111,7 @@ export function HeatmapExportModal({
       "底图上限为 " + quality + " 米/像素。使用地图框选区域并开启热力图可获取原生底图。")}
       生成图片不会替换热力快照。</small>
     <Toggle label="热力图" on={showHeat} change={toggle} />
-    {showHeat && <Slide label="热力图透明度" value={l.heatAlpha} set={heatAlpha => change({
+    {showHeat && <Slide label="热力图不透明度" value={l.heatAlpha} set={heatAlpha => change({
         ...l,
         heatAlpha
       })} />}

@@ -82,7 +82,7 @@
     box-shadow:1px 0 var(--line);padding-right:14px;
   }
   .playersTable th:first-child{z-index:2}
-  .playersTable tr:hover td:first-child{background:#182535}
+  .playersTable tr:hover td:first-child{background:var(--bg)}
 }
 dialog:has(.playerDetails) {height: min(90dvh,1080px)}
 .playerDetails .mono {overflow-wrap:anywhere; min-width:0}

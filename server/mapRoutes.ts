@@ -5,8 +5,10 @@ import type { monitor } from "./performance.ts";
 import { label } from "./validation.ts";
 import { heatFeed } from "./heatFeed.ts";
 import { viewport, areaStats } from "./view.ts";
-import { landmarks, railway, logoData } from "./remote.ts";
+import { landmarks, railway, railwayKinds, logoData } from "./remote.ts";
 import { styleFrom } from "../src/map/railway.ts";
+import {createGzip} from "node:zlib";
+import {pipeline} from "node:stream/promises";
 
 export function route(fn: (req: Request, res: Response) => unknown): RequestHandler {
   return (req, res, next) => {
@@ -24,12 +26,26 @@ export type MapServices = {
 // Only map reads belong here. The two apps never mount one another's routers.
 export function registerMapRoutes(app: Express, { store, file, maps, stats }: MapServices, audience: "admin" | "visitor") {
   const visitor = audience === "visitor";
+  app.get("/api/players",(req,res)=>{
+    const changed=req.query.sync==="1"?store.changedPlayers(Number(req.query.since),Number(req.query.generation)):undefined;
+    const players=stats.read("玩家列表",()=>(
+      changed ? Array.from(changed,name=>store.find(name)!) : store.all()
+    ).sort((a,b)=>b.lastSeen-a.lastSeen));
+    if(req.query.sync!=="1")return res.json(players);
+    res.json({players,partial:!!changed,version:store.playersRevision,generation:store.generation});
+  });
   const refresh = (req: Request) => !visitor && req.query.refresh === "1";
   app.get("/api/heatmap/live",route(async (req,res)=>{
     const controller=new AbortController();
     res.once("close",()=>controller.abort());
     const packet=await stats.readAsync("动态热力图",()=>heatFeed(file,store,req.query,controller.signal));
-    if(!res.destroyed)res.type("application/octet-stream").end(packet);
+    if(res.destroyed)return;
+    res.type("application/octet-stream").vary("Accept-Encoding");
+    // Keep the original binary protocol and all coordinate precision. Small
+    // deltas are cheaper to send directly. Let the browser unpack large reads.
+    if(packet.length<4096 || !req.headers["accept-encoding"] || req.acceptsEncodings("gzip","identity")!=="gzip")return res.end(packet);
+    res.set("Content-Encoding","gzip");
+    await pipeline([packet],createGzip({level:1}),res);
   }));
   app.get("/api/heatmap/view", (req, res) => {
     res.json(stats.read("热力视野",()=>viewport(store, req.query)));
@@ -54,7 +70,7 @@ export function registerMapRoutes(app: Express, { store, file, maps, stats }: Ma
     const cancel = new AbortController();
     res.once("close", () => cancel.abort());
     try {
-      const image = await maps.image(store.cfg, key, Number(depth), Number(x), Number(z), cancel.signal);
+      const image = await maps.image(store.cfg, key, Number(depth), Number(x), Number(z), cancel.signal,hit=>stats.http.cache(res,hit));
       res.set("Content-Type", image.mime).set("X-Content-Type-Options", "nosniff").set("Cache-Control", "private, max-age=120").send(image.bytes);
     } catch (e) {
       if ((e as {status?:number}).status !== 404) throw e;
@@ -70,11 +86,12 @@ export function registerMapRoutes(app: Express, { store, file, maps, stats }: Ma
     res.set("Cache-Control","private, max-age=300").set("X-Content-Type-Options","nosniff")
       .type(logo.mime).send(Buffer.from(logo.body,"base64"));
   }));
-  app.get("/api/railway/:kind", route(async (req,res) => {
-    const kind=label(req.params.kind);
+  for (const kind of railwayKinds) app.get("/api/railway/" + kind, route(async (req,res) => {
+    const visitorConfig=visitor && kind === "config";
+    const summarize=kind === "systems" && (visitor || req.query.summary === "1");
     const data=await railway(kind,store.cfg.railwayUrl,refresh(req));
-    const payload = visitor && kind === "config" ? { mapStyle: styleFrom(data) } :
-      kind === "systems" && (visitor || req.query.summary === "1") && Array.isArray(data) ? data.map(s=>({id:s?.id,name:s?.name,hasLogo:!!logoData(s?.logoUrl)})):data;
+    const payload = visitorConfig ? { mapStyle: styleFrom(data) } :
+      summarize && Array.isArray(data) ? data.map(s=>({id:s?.id,name:s?.name,hasLogo:!!logoData(s?.logoUrl)})):data;
     res.set("Cache-Control","private, no-cache").json(payload);
   }));
 }

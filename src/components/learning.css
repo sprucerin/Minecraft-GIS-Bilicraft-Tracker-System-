@@ -22,7 +22,7 @@
 }
 .labWarning {
   color:var(--bad);
-  background:#361d2a;
+  background:var(--surface);
 }
 .labWarning button {
   padding:3px;
@@ -86,7 +86,7 @@
   inset:0;
   display:grid;
   place-items:center;
-  background:#0b111aef;
+  background:var(--bg);
   z-index:8;
 }
 .labClip {flex:1}
@@ -96,7 +96,7 @@
   gap:9px;
   padding:12px 18px;
 }
-.clipControls {background:#0e1723;font-size:13px}
+.clipControls {background:var(--bg);font-size:13px}
 .clipControls .row>select {flex:0 0 74px}
 .clipAxis {position:relative;display:flex;align-items:center;flex:1;overflow:hidden;height:26px}
 .clipAxis div {
@@ -114,8 +114,8 @@
   grid-template-columns:repeat(3,minmax(0,1fr));
 }
 .labButtons button {font-size:14px;min-height:42px}
-.labButtons .move:not(:disabled) {background:#133a37;color:#84efd2;border-color:#326b60}
-.labButtons .jump:not(:disabled) {background:#432f1d;color:#ffca81;border-color:#875f35}
+.labButtons .move:not(:disabled) {background:var(--surface);color:#84efd2;border-color:#326b60}
+.labButtons .jump:not(:disabled) {background:var(--surface);color:#ffca81;border-color:#875f35}
 .labButtons button:not(:disabled):hover {filter:brightness(1.25)}
 .labButtons kbd {font:12px monospace;line-height:20px;min-width:21px;border:1px solid;border-radius:4px}
 .labEmpty {
@@ -127,7 +127,7 @@
   gap:16px;
   text-align:center;
   padding:20px;
-  background:radial-gradient(ellipse at center,#182738,transparent 72%);
+  background:var(--bg);
 }
 .labEmpty>svg {width:44px;height:44px;color:var(--gold);stroke-width:1.5}
 .labEmpty p {max-width:340px;color:var(--sub);line-height:1.85}
@@ -171,7 +171,7 @@
 .labContent .panel {grid-template-columns:minmax(0,1fr)}
 .labContent select[aria-label="历史模型"] {max-width:450px}
 .labAdvice {
-  background:#102a31;
+  background:var(--bg);
   border:1px solid #285054;
   border-radius:9px;
   padding:12px 14px;
@@ -199,7 +199,7 @@
   font-size:23px;
   color:var(--fg);
 }
-.labModels .enabled {border-color:#398c79;background:#122d2d}
+.labModels .enabled {border-color:#398c79;background:var(--bg)}
 .labModels .enabled strong,.correct,.featureBar b {color:var(--green)}
 .labModels .row small {color:var(--gold)}
 .labParams summary {color:var(--gold)}

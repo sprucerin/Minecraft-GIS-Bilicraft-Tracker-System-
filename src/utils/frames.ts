@@ -11,6 +11,7 @@ export type HeatCapture = Capture & {
   kind: "heat";
   range: Range;
   style: HeatStyle;
+  histogram?:Uint32Array;
   count?:number;
   points: Float64Array;
   names: string[];

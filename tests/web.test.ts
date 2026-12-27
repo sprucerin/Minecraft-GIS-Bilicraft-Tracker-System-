@@ -10,6 +10,8 @@ import { visitorFrontend, webDevConfig } from "../server/web/dev.ts";
 import { breakReason, sensitivityThreshold, sensitivityLevel, minThreshold, maxThreshold } from "../src/travel.ts";
 import { adminAccess } from "../server/web/admin.ts";
 import { localOnly } from "../server/localOnly.ts";
+import {decodeFeed} from "../src/heatFeed.ts";
+import type {monitor} from "../server/performance.ts";
 
 async function serve(t: TestContext, app: Express) {
   const server = app.listen(0, "127.0.0.1");
@@ -79,6 +81,10 @@ test("visitor HMR serves the visitor entry without exposing admin files or other
   const visit = await serve(t, express().use(visitorFrontend(vite.middlewares)));
   assert.match(await (await visit("/")).text(), /\/@vite\/client/);
   assert.match(await (await visit("/src/main.tsx")).text(), /VisitorApp\.tsx/);
+  const entry = await visit("/src/VisitorApp.tsx");
+  assert.equal(entry.status, 200);
+  assert.doesNotMatch(await entry.text(), /\/package\.json/);
+  assert.equal((await visit("/package.json?import")).status, 404);
   for (const path of ["/src/components/teleportInfo.css", "/src/components/travelFilter.css",
     "/src/components/Sensitivity.tsx", "/src/components/JumpDetails.tsx"]) {
     assert.equal((await visit(path)).status, 200, path);
@@ -151,7 +157,7 @@ test("visitors see shared positions and history but never settings, models, back
   const info = await (await visit("/api/public/status")).json();
   assert.deepEqual(Object.keys(info).sort(), ["defaultSensitivity", "map", "status", "viewRevision"]);
   assert.equal(info.defaultSensitivity, 50);
-  assert.deepEqual(Object.keys(info.status).sort(), ["currentOnlineCount", "generation", "heatRevision", "mapId",
+  assert.deepEqual(Object.keys(info.status).sort(), ["currentOnlineCount", "eventsRevision", "generation", "heatRevision", "mapId","playersRevision",
     "revision", "snapshotId", "totalDataPoints", "totalTrackedPlayers"]);
   assert.equal((await (await visit("/api/players")).json())[0].lastX, 10);
   assert.equal((await (await visit("/api/events")).json()).events.length, 1);
@@ -173,6 +179,86 @@ test("visitors see shared positions and history but never settings, models, back
 test("sensitivity covers every supported threshold and defaults to the server decision", () => {
   for (let n = minThreshold; n <= maxThreshold; n++) assert.equal(sensitivityThreshold(sensitivityLevel(n)), n);
   assert.deepEqual([0, 50, 75, 100].map(sensitivityThreshold), [80, 60, 45, 30]);
+});
+
+test("web reads isolate audiences, delta cursors, compressed heat and per-route traffic",async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"gis-sync-"));
+  const admin=createApp(dir);
+  t.after(()=>{admin.close();rmSync(dir,{recursive:true,force:true})});
+  const visit=await serve(t,admin.visitor()),manage=await serve(t,admin.app);
+  const get=async(path:string,read=visit)=>{
+    const r=await read("/api/"+path);
+    assert.ok(r.ok,path);
+    return r.json();
+  };
+  const db=admin.store;
+  const point=(name:string,i:number)=>({name,x:i*10.125,z:12.25,y:71,world:"Paralon",timestamp:i*1000,endTime:i*1000});
+  db.poll([point("First",1),point("Second",1)]);
+  const initial=await get("players?sync=1");
+  const e=await get("events");
+  db.poll([point("First",2)]);
+  const delta=await get("events?after="+e.events[0].id);
+  assert.equal(delta.keep,e.events.length);
+  assert.equal(delta.events.length,1);
+  const rank=await get("statistics/replay");
+  assert.equal(rank.distances.length,2);
+  for(let i=3;i<78;i++)db.poll([point("First",i)]);
+  const update=await get("players?sync=1&since="+initial.version+"&generation="+initial.generation);
+  assert.equal(update.partial,true);
+  assert.equal(update.players.length,2); // Second went offline at tick two.
+  const recent=await get("statistics/replay?cursor="+rank.cursor+"&since="+rank.revision);
+  assert.ok(recent.partial);
+  assert.equal(recent.distances.length,1);
+  assert.equal(recent.distances[0][0],"First");
+  db.poll([point("First",78)]);
+  const single=await get("players?sync=1&since="+update.version+"&generation="+update.generation);
+  assert.deepEqual(single.players.map((p:{name:string})=>p.name),["First"]);
+  const {status}=await get("status",manage);
+  const statusQuery="status?generation="+status.generation+"&settingsRevision="+status.settingsRevision+"&modelRevision="+status.modelRevision;
+  assert.equal("settings" in await get(statusQuery,manage),false);
+  db.configure({...db.cfg,pollIntervalSec:9});
+  assert.equal((await get(statusQuery,manage)).settings.pollIntervalSec,9);
+  db.cfg.maxHistoryPointsPerPlayer=1000;
+  for(let i=79;i<=220;i++)db.poll([point("First",i)]);
+  const old=await get("players?sync=1&since="+initial.version+"&generation="+initial.generation);
+  assert.equal(old.partial,false);
+  const stat=await get("statistics?timeRange=all");
+  assert.deepEqual(await get("statistics?timeRange=all"),stat);
+  const corrected=(await get("statistics/replay")).distances;
+  assert.deepEqual(corrected,stat.players.map((p:{name:string;totalDistanceTraveled:number})=>[p.name,p.totalDistanceTraveled]));
+  const activity="statistics/activity?timeRange=all&player=First&timeZone=UTC";
+  assert.ok("totals" in await get(activity+"&teleportSpeed=60",manage));
+  assert.ok(!("totals" in await get(activity)));
+  const live="/api/heatmap/live?world=Paralon";
+  const heat=async(encoding:string)=>{
+    const res=await visit(live,{headers:{"Accept-Encoding":encoding}});
+    assert.equal(res.headers.get("content-encoding"),encoding==="gzip"?"gzip":null);
+    assert.match(res.headers.get("vary")??"",/Accept-Encoding/i);
+    const data=await res.arrayBuffer();
+    assert.ok(data.byteLength>4096);
+    return {rows:decodeFeed(data).rows,size:data.byteLength};
+  };
+  const full=await heat("identity");
+  assert.deepEqual((await heat("gzip")).rows,full.rows);
+  const track=await get("players/First?sync=1");
+  const same=await get("players/First?sync=1&cursor="+encodeURIComponent(track.cursor));
+  assert.ok(same.unchanged);
+  assert.equal(same.trajectory.length,0);
+  const metrics:ReturnType<ReturnType<typeof monitor>["report"]>["traffic"]=(await get("performance",manage)).traffic;
+  const route=(path:string)=>metrics.routes.find(r=>r.key==="visitor GET /api/"+path)!;
+  assert.equal(route("statistics").hits,1);
+  assert.equal(route("statistics").requests,2);
+  assert.equal(route("statistics").lookups,2);
+  assert.equal(route("statistics/activity").hits,0);
+  assert.equal(route("players/:name").requests,2);
+  assert.ok(route("statistics").meanMs>0);
+  assert.ok(route("heatmap/live").bytes>full.size && route("heatmap/live").bytes<full.size*2);
+  assert.equal(metrics.hourly.reduce((n,h)=>n+h.bytes,0),metrics.routes.reduce((n,r)=>n+r.bytes,0));
+  assert.doesNotMatch(JSON.stringify(metrics),/First|Second|teleportSpeed|cursor=/);
+  assert.equal((await visit("/api/performance")).status,404);
+  db.remove("First","delete");
+  assert.equal((await get("statistics?timeRange=all")).players.length,1);
+  assert.equal((await get("players?sync=1&since="+old.version+"&generation="+old.generation)).partial,false);
 });
 
 test("replay and statistics share server decisions without publishing the supporting evidence", async t => {

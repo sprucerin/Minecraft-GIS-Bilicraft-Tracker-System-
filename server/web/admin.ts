@@ -6,10 +6,10 @@ function loginPage(failed = false) {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>管理端登录 · Minecraft GIS</title>
 <style>
-*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#0b111c;color:#e8eef8;font:15px/1.6 system-ui,sans-serif}
-form{width:min(380px,92vw);padding:30px;background:#141e2e;border:1px solid #2c394e;border-radius:16px}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:grid;place-items:center;background:#1A1D24;color:#e8eef8;font:15px/1.6 system-ui,sans-serif}
+form{width:min(380px,92vw);padding:30px;background:#232733;border:1px solid #2c394e;border-radius:16px}
 h1{font-size:23px;margin:6px 0 18px}strong{color:#65dfce}label{display:block;color:#becde0}
-input,button{width:100%;margin:6px 0 14px;padding:10px 12px;border:1px solid #405069;border-radius:8px;font:inherit;color:inherit;background:#0b1423}
+input,button{width:100%;margin:6px 0 14px;padding:10px 12px;border:1px solid #405069;border-radius:8px;font:inherit;color:inherit;background:#1A1D24}
 button{background:#65dfce;color:#0b1722;border:none;font-weight:bold;cursor:pointer}small{color:#9eafc5}[role=alert]{color:#ffac99}
 </style></head><body>
 <form action="/login" method="post"><strong>Minecraft GIS</strong><h1>登录管理端</h1>

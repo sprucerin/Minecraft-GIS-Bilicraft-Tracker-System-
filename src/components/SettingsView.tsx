@@ -92,13 +92,13 @@ export function SettingsView({
     });
   }
   function block(n: string, remove = false) {
-    if (!n.trim() || !remove && !confirm("立即清空 " + n + " 的轨迹和统计，并停止记录该玩家？")) return;
+    if (!n.trim() || !remove && !confirm("加入黑名单，立即清空 " + n + " 的轨迹和统计，并停止采集该玩家的数据？")) return;
     void action(async () => {
       await post("blacklist/" + (remove ? "remove" : "add"), {
         playerName: n.trim()
       });
       change("");
-      return remove ? "已解除屏蔽" : "已加入黑名单并删除历史记录";
+      return remove ? "已移出黑名单" : "已加入黑名单并删除历史记录";
     });
   }
   function clear() {
@@ -114,7 +114,7 @@ export function SettingsView({
   if(section==="zones")return <TeleportZones app={app} active={active} close={()=>tab("general")}/>;
   return <div className="page settings">
     <header className="title configHead">
-      <div className="configTitle"><h1>系统设置</h1><small className={dirty?"unsaved":""}>{dirty ? "有未保存的更改" : "本地数据库 · SQLite"}</small></div>
+      <div className="configTitle"><h1>系统设置</h1><small className={dirty?"unsaved":""}>{dirty ? "有未保存的更改" : "数据库 · SQLite"}</small></div>
       <div className="configTabs">
         <button aria-pressed={section==="general"} onClick={()=>tab("general")}><SlidersHorizontal/>常规设置</button>
         <button aria-pressed={section==="alerts"} onClick={()=>tab("alerts")}><AlertTriangle/>异常位置告警</button>
@@ -150,18 +150,18 @@ export function SettingsView({
           })} />
         <small>需要 Dynmap 网址。服务运行期间，关闭浏览器仍会继续采集。</small>
         {!!status.errorMessage && <p className="warning">{status.errorMessage}</p>}
-        <div className="fields">{input("pollIntervalSec", "采样间隔（秒）", 1, 60)}{input("maxHistoryPointsPerPlayer", "每人保留轨迹点", 100, 10000000)}</div>
-        <div className="rule" /><h2><SlidersHorizontal />运动判定</h2>
-        {input("minMovementThreshold", "最小位移（米）", 0, 20, .01)}
-        <small>连续静止满 60 秒记为挂机。小于位移阈值的连续记录会合并。传送过滤仅用于回放与统计，不改变采集记录。</small>
+        <div className="fields">{input("pollIntervalSec", "采样间隔（秒）", 1, 60)}{input("maxHistoryPointsPerPlayer", "每位玩家轨迹点上限", 100, 10000000)}</div>
+        <div className="rule" /><h2><SlidersHorizontal />移动与挂机判定</h2>
+        {input("minMovementThreshold", "最小移动距离（米）", 0, 20, .01)}
+        <small>连续静止满 60 秒记为挂机。相邻记录间的移动距离低于设定值时会合并。传送识别仅用于回放与统计，不改变采集记录。</small>
         </div><div className="panel"><h2><ShieldCheck />定时备份</h2>
         <Toggle label="自动备份" on={draft.autoBackupEnabled} change={autoBackupEnabled => edit({
             autoBackupEnabled
           })} />
         {draft.autoBackupEnabled && <>
           <div className="fields">{input("autoBackupIntervalHours", "备份间隔（小时）", 1, 720)}
-            {input("autoBackupSlots", "自动备份槽位", 1, 1000)}</div>
-          <small>写入 <code>data/backups/auto/</code> 后按槽位删除最旧的自动备份。调小槽位并保存会立即清理超额文件。其他备份均保留。</small>
+            {input("autoBackupSlots", "自动备份保留份数", 1, 1000)}</div>
+          <small>写入 <code>data/backups/auto/</code>，超出保留份数时删除最旧的自动备份。调低保留份数并保存会立即清理超额文件。其他备份均保留。</small>
         </>}
         <dl className="backupTimes">
           <dt>上次备份</dt><dd>{status.lastAutoBackupTime ? date(status.lastAutoBackupTime) : "暂无"}</dd>
@@ -173,7 +173,7 @@ export function SettingsView({
         <div className="panel"><h2><Database />数据管理</h2>
           <dl className="storageCounts">
             <div><dt>玩家</dt><dd>{players.length.toLocaleString()}</dd></div>
-            <div><dt>记录点</dt><dd>{status.totalDataPoints.toLocaleString()}</dd></div>
+            <div><dt>轨迹点数</dt><dd>{status.totalDataPoints.toLocaleString()}</dd></div>
           </dl>
           <div className="fields"><ImportButton app={app} /><button onClick={()=>openExport(true)}><Download />导出数据</button></div>
           <small>可按时间和玩家导出 JSON 或 CSV。导入第 2 版 JSON 会先备份已有记录，再<strong>整体替换数据</strong>。</small>
@@ -181,17 +181,17 @@ export function SettingsView({
             const r = await post<{
               filename: string;
             }>("backups/trigger",{displayZone:app.automaticZone?"":app.timeZone});
-            return "已保存至 data/backups/" + r.filename;
-          })}><Archive/>立即备份到本机</button>
+            return "已备份至服务器 data/backups/" + r.filename;
+          })}><Archive/>立即创建服务器备份</button>
           <button disabled={!players.length || app.travel.loading} onClick={() =>
             api<{players:PlayerStats[]}>("statistics?timeRange=all&"+app.travel.query)
               .then(data=>show(data.players)).catch(e=>notify(errorText(e)))}><Image/>生成排行榜图片</button>
         </div>
         <div className="panel"><h2><UserX />黑名单 · {settings.blacklist.length}</h2>
-          <small>手动屏蔽会清除已有记录。备份中已列入黑名单的玩家保留历史记录，仍然停止采集。</small>
-          <div className="row"><input placeholder="Minecraft 玩家 ID" value={name} onChange={e => change(e.target.value)} />
-            <button disabled={saving || !name.trim()} onClick={() => block(name)}>加入黑名单</button></div>
-          {settings.blacklist.map(n => <div className="row between" key={n}>{n}<button disabled={saving} onClick={() => block(n, true)}>移出</button></div>)}
+          <small>手动加入黑名单会清除该玩家的全部历史记录。备份中已列入黑名单的玩家保留历史记录，仍然停止采集。</small>
+          <div className="row"><input placeholder="玩家 ID" title="Minecraft 玩家 ID" value={name} onChange={e => change(e.target.value)} />
+            <button disabled={saving || !name.trim()} onClick={() => block(name)}>停止采集并清除历史记录</button></div>
+          {settings.blacklist.map(n => <div className="row between" key={n}>{n}<button disabled={saving} onClick={() => block(n, true)}>移出黑名单</button></div>)}
         </div>
         <div className="clearRecords">
           <small>清空后会暂停采集</small>

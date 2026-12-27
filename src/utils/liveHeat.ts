@@ -1,8 +1,8 @@
-import type {Bounds,Camera} from "../map/coordinates";
+import {worldBounds,type Bounds,type Camera} from "../map/coordinates.ts";
 import {renderPacked,type HeatStyle} from "./renderHeat.ts";
 import {timings} from "./performance.ts";
 
-export type Raster={picture:ImageBitmap|null;bounds:Bounds;preview:boolean;count:number};
+export type Raster={picture:ImageBitmap|null;bounds:Bounds;preview:boolean;count:number;histogram:Uint32Array};
 
 export function heatPlan(c:Camera,style:HeatStyle,preview:boolean,pixelRatio=1){
   const r=c.resolution,b=c.bounds;
@@ -25,7 +25,7 @@ export function sameCamera(a:Camera,b:Camera){
 // final pass terminates its worker. Previews never serialize a PNG.
 export function liveRenderer(xy:Float32Array,style:HeatStyle,
   publish:(frame:Raster,camera:Camera)=>void,failed:(error:unknown)=>void){
-  let target:Camera|undefined,job:AbortController|undefined;
+  let target:Camera|undefined,job:{controller:AbortController;preview:boolean}|undefined;
   let next=0,settle=0,last=-Infinity,final=false,stopped=false;
 
   function queue(){
@@ -38,28 +38,35 @@ export function liveRenderer(xy:Float32Array,style:HeatStyle,
     const c=target,preview=!final;
     target=undefined;
     last=performance.now();
-    const token=job=new AbortController();
+    const token=new AbortController();
+    job={controller:token,preview};
     try{
       const {bounds,options}=heatPlan(c,style,preview,window.devicePixelRatio || 1);
-      const baked=await renderPacked(xy.slice(),bounds,options,token.signal);
+      const v=c.bounds,w=worldBounds(c.world);
+      const histogramBounds={minX:Math.max(v.minX,w.minX),minZ:Math.max(v.minZ,w.minZ),
+        maxX:Math.min(v.maxX,w.maxX),maxZ:Math.min(v.maxZ,w.maxZ)};
+      const baked=await renderPacked(xy.slice(),bounds,{...options,histogramBounds},token.signal);
       let picture:ImageBitmap|null=null;
       if(baked){
         picture=baked.canvas instanceof ImageBitmap?baked.canvas:await createImageBitmap(baked.canvas);
       }
       if(token.signal.aborted){picture?.close();return}
       if(!preview)timings.heatRender=baked?.densityMs??0;
-      publish({bounds,picture,preview,count:baked?.pointCount??0},c);
+      publish({bounds,picture,preview,count:baked?.pointCount??0,histogram:baked?.histogram??new Uint32Array(256)},c);
     }catch(error){
       if(!token.signal.aborted && !preview)failed(error);
     }finally{
-      if(job===token){job=undefined;queue()}
+      if(job?.controller===token){job=undefined;queue()}
     }
   }
   let previous:Camera|undefined;
   function move(c:Camera){
     if(stopped || previous && sameCamera(previous,c))return;
     if(final){
-      job?.abort();job=undefined;
+      // On a slow device the settle timer can fire while a preview is still
+      // drawing. Only cancel a running full-resolution pass. Repeatedly
+      // cancelling the preview here can starve the map throughout a drag.
+      if(job && !job.preview){job.controller.abort();job=undefined}
       clearTimeout(next);next=0;
     }
     previous=target=c;
@@ -78,7 +85,7 @@ export function liveRenderer(xy:Float32Array,style:HeatStyle,
     stopped=true;
     clearTimeout(next);
     clearTimeout(settle);
-    job?.abort();
+    job?.controller.abort();
   }
   return {move,finish,stop};
 }

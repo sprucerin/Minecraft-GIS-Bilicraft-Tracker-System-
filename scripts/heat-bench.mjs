@@ -47,7 +47,10 @@ try{
   const reads=[],started=new Map();
   page.on("request",r=>{if(r.url().includes("/api/heatmap/live?"))started.set(r,performance.now())});
   page.on("response",async r=>{if(r.url().includes("/api/heatmap/live?")&&r.ok()){
-   const bytes=Number(r.headers()["content-length"]);await r.finished();reads.push({query:performance.now()-started.get(r.request()),bytes});
+   if(await r.finished())return;
+   const query=performance.now()-started.get(r.request());
+   const bytes=(await r.request().sizes()).responseBodySize;
+   reads.push({query,bytes});
   }});
   const requests=[],errors=[];
   page.on("pageerror",e=>errors.push(e.message));
@@ -112,7 +115,7 @@ try{
   }
   const full=async()=>{
    const start=await page.evaluate(()=>performance.now());
-   await btn("强制刷新热力图").click();
+   await btn("立即刷新热力图").click();
    await page.waitForFunction(([t,w])=>window.paints.some(p=>p.size===w && p.at>t),[start,width]);
    const first=(await paints()).filter(f=>f.at>start);
    const res=reads.at(-1);
@@ -122,9 +125,70 @@ try{
   const samples=[];
   for(let i=0;i<5;i++)samples.push(await full());
   console.log("Full reload medians (ms, bytes)",med(samples));
+  assert.ok(samples.every(row=>Number.isFinite(row.bytes) && row.bytes>0));
   const stationary=requests.length;
+  // With half a million points, animating the OL canvas dimensions for each
+  // frame would cause a burst of expensive heat renders on the same data.
+  const drawer=page.locator("aside:visible .sideHandle");
+  for(const expanded of [false,true]){
+    await map.evaluate(el=>{
+      const widths=new Set([el.clientWidth]);
+      const observer=new ResizeObserver(()=>widths.add(el.clientWidth));
+      observer.observe(el);
+      window.slideTest={widths,observer};
+    });
+    await drawer.click();
+    await page.locator("aside:visible:not(.sliding)").waitFor();
+    await page.waitForFunction(([initial,expanded])=>{
+      const target=document.querySelector(".mapTarget");
+      return target.clientWidth===(expanded?initial:innerWidth) &&
+        document.querySelector(".snapshot-heat canvas")?.width===target.clientWidth;
+    },[width,expanded]);
+    await ready();
+    const sizes=await page.evaluate(()=>{
+      window.slideTest.observer.disconnect();
+      return [...window.slideTest.widths];
+    });
+    assert.equal(sizes.length,2,JSON.stringify(sizes));
+    assert.equal(requests.length,stationary);
+    console.log("Heat sidebar widths",sizes,"no extra heat queries");
+  }
+  await page.getByText("热力图外观",{exact:true}).click();
+  await page.locator(".heatMapping summary").click();
+  const histogram=page.locator(".curveHistogram");
+  const distribution=await histogram.getAttribute("d");
+  assert.ok(distribution.length>0);
+  const alpha=()=>layer.evaluate(c=>{
+    const data=c.getContext("2d").getImageData(0,0,c.width,c.height).data;
+    let sum=0;
+    for(let i=3;i<data.length;i+=4)sum+=data[i];
+    return sum;
+  });
+  const original=await alpha(),levels={};
+  async function editCurve(action){
+    const start=await page.evaluate(()=>performance.now());
+    await action();
+    await page.waitForFunction(([t,w])=>window.paints.some(p=>p.at>t && p.size===w),[start,width]);
+    assert.equal(await histogram.getAttribute("d"),distribution);
+  }
+  for(const [key,name] of Object.entries({linear:"线性映射",log:"对数映射",sqrt:"平方根映射",smoothstep:"S 形映射",square:"平方映射",exponential:"指数饱和"})){
+    await editCurve(()=>btn(name).click());
+    levels[key]=await alpha();
+  }
+  assert.equal(levels.exponential,original);
+  assert.equal(new Set(Object.values(levels)).size,6);
+  assert.ok(levels.log>levels.linear && levels.linear>levels.square);
+  await editCurve(()=>btn("添加控制点").click());
+  await editCurve(()=>page.locator(".curvePlot").press("Shift+ArrowDown"));
+  assert.notEqual(await alpha(),original);
+  await editCurve(()=>btn("恢复当前预设").click());
+  assert.equal(await alpha(),original);
+  assert.equal(requests.length,stationary);
+  await page.locator(".heatMapping summary").click();
+  await page.getByText("热力图外观",{exact:true}).click();
+  console.log("Six distinct color mappings, no extra heat requests",levels);
   const overview=await pan();
-  assert.ok(overview.loads>1);
+  assert.ok(overview.loads>1,JSON.stringify(overview));
   console.log("Overview",overview);
   await page.mouse.move(x,box.y+box.height/2);
   for(const step of [510,510,510,510,155]){
@@ -134,16 +198,16 @@ try{
   await ready();
   console.log("zoom",await page.locator(".pointerReadout:visible").getAttribute("data-zoom"));
   const dense=await pan();
-  assert.ok(dense.loads>1);
+  assert.ok(dense.loads>1,JSON.stringify(dense));
   console.log("Dense",dense);
   assert.equal(requests.length,stationary);
-  await btn("冻结快照").click();
+  await btn("暂停自动更新").click();
   const frozen=await pan();
   console.log("frozen",frozen);
   assert.equal(frozen.loads,0);
   await btn("7 天").click();await wait(360);
   assert.equal(requests.length,stationary);
-  await btn("强制刷新热力图").click();
+  await btn("立即刷新热力图").click();
   await ready();
   await wait(150);
   assert.equal(requests.length,stationary+1);
@@ -171,7 +235,7 @@ try{
   await page.mouse.down();
   await page.mouse.move(x+15,y+15,{steps:10});
   await page.mouse.up();
-  await btn("导出").click();
+  await btn("导出选区图片").click();
   const download=page.waitForEvent("download");
   await btn("生成并下载").click();
   const file=await download;
@@ -193,11 +257,11 @@ try{
   await control.getByText("保留上次结果").waitFor();
   await layer.waitFor();
   assert.ok((await paints()).some(p=>p.size===width));
-  await btn("冻结快照").click();
-  await btn("强制刷新热力图").click();
+  await btn("暂停自动更新").click();
+  await btn("立即刷新热力图").click();
   await control.getByText("保留上次结果").waitFor();
   await page.context().unrouteAll();
-  await btn("强制刷新热力图").click();
+  await btn("立即刷新热力图").click();
   await ready();
   assert.equal(await btn("恢复自动更新").getAttribute("aria-pressed"),"true");
   assert.ok((await paints()).length>=2);

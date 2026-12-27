@@ -1,11 +1,8 @@
-.strokeControl {font-size:12px;min-width:0}
-.sideContent .group .strokeControl>summary,.strokeControl>summary {font-size:12px;font-weight:500;display:flex;align-items:center;gap:4px;cursor:pointer;list-style:none;padding:6px 0}
-.strokeControl>summary:before {content:"›";font-size:17px;color:var(--sub)}
-.strokeControl[open]>summary:before {transform:rotate(90deg)}
-.strokeControl output {margin-left:auto;color:#66e6d3;font-size:11px;font-variant-numeric:tabular-nums}
+.strokeControl>summary {flex-wrap:wrap}
+.strokeControl output {margin-left:auto;white-space:nowrap;color:#66e6d3;font-size:11px;font-weight:500;font-variant-numeric:tabular-nums}
 .strokePad {display:grid;grid-template-columns:repeat(11,1fr);grid-template-rows:repeat(11,1fr);place-items:center;
   position:relative;touch-action:none;user-select:none;cursor:crosshair;aspect-ratio:1;max-width:210px;margin:6px auto;
-  background:linear-gradient(145deg,#243343,#0a121d);border:1px solid #3c5166;border-radius:20px}
+  background:linear-gradient(145deg,var(--surface),var(--bg));border:1px solid #3c5166;border-radius:20px}
 .strokePad i,.strokePad b {border-radius:50%;background:#fff;aspect-ratio:1;pointer-events:none}
 .strokePad b {position:absolute;width:8%;transform:translate(-50%,-50%);box-shadow:0 0 0 3px #162334,0 0 10px #62d9df99}
 .strokeControl small {display:block;text-align:center}

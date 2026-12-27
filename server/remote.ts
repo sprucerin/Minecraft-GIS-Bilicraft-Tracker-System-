@@ -28,9 +28,22 @@ export async function json(url: string, ttl = 300000, timeout = 20000) {
   return job;
 }
 
+// Dynmap publishes the actual world border independently of map zoom and tile origin.
+export function worldBorder(world: string, areas: unknown) {
+  const key = "_worldborder_" + world;
+  if (!areas || typeof areas !== "object" || !Object.hasOwn(areas,key)) return;
+  const border = (areas as Record<string,{x?:unknown;z?:unknown}>)[key];
+  const {x,z} = border ?? {};
+  if (!Array.isArray(x) || !Array.isArray(z) || x.length !== z.length ||
+      x.length < 2 || x.length > 1024 || ![...x,...z].every(n=>Number.isFinite(n) && Math.abs(n)<=3e7)) return;
+  const minX=Math.min(...x), maxX=Math.max(...x), minZ=Math.min(...z), maxZ=Math.max(...z);
+  if (maxX>minX && maxZ>minZ) return {minX,maxX,minZ,maxZ};
+}
+
 export async function landmarks(world: string, site: string, refresh = false) {
   const data = object(await json(dynRoot(site) + "tiles/_markers_/marker_" + encodeURIComponent(world) + ".json", refresh ? 0 : 300000));
   const markers: MapMarkerItem[] = [];
+  const bounds = worldBorder(world, (object(data.sets).markers as {areas?:unknown}|undefined)?.areas);
   for (const [key, raw] of Object.entries(object(data.sets))) {
     const items = object(raw).markers;
     if (!items) continue;
@@ -51,6 +64,7 @@ export async function landmarks(world: string, site: string, refresh = false) {
   }
   return {
     world,
+    bounds,
     markers
   };
 }
@@ -62,9 +76,10 @@ export function logoData(value: unknown) {
   if (prefix) return { mime: prefix[1], body: value.slice(prefix[0].length) };
 }
 
-export function railway(path: string, site: string, refresh = false) {
-  if (!["geojson", "config", "lines", "systems", "stations", "trains"].includes(path)) throw Error("未知图层");
-  return json(railRoot(site) + path, refresh ? 0 : path === "trains" ? 5000 : 300000, path === "geojson" ? 45000 : 10000);
+export const railwayKinds = ["geojson", "config", "lines", "systems", "stations"] as const;
+export function railway(path: typeof railwayKinds[number], site: string, refresh = false) {
+  if (!railwayKinds.includes(path)) throw Error("未知图层");
+  return json(railRoot(site) + path, refresh ? 0 : 300000, path === "geojson" ? 45000 : 10000);
 }
 
 export async function officialUUID(name: string) {

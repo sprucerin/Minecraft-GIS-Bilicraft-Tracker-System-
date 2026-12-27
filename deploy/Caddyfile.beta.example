@@ -1,0 +1,20 @@
+# Caddy 2.8+，仅用于小范围邀请内测。启用前替换域名并准备独立的口令哈希文件。
+https://mgis.example.com {
+	header X-Robots-Tag "noindex, nofollow"
+	route {
+		basic_auth bcrypt "MGIS Beta" {
+			import /etc/caddy/credentials/mgis-beta
+		}
+
+		@write not method GET HEAD
+		respond @write 405
+
+		reverse_proxy 127.0.0.1:3000 {
+			header_up -Authorization
+			header_up -Cookie
+			header_up -Forwarded
+			header_down -Set-Cookie
+			# 保留应用为不同资源设置的缓存策略。
+		}
+	}
+}

@@ -43,7 +43,7 @@ export function TeleportZones({app,active,close}:PageProps & {close:()=>void}){
       <button onClick={close} disabled={busy}><ArrowLeft/>返回系统设置</button>}>
       <div className="group">
         <WorldSelect world={world} onWorld={switchWorld}/>
-        <small>拖动地图框选矩形。保存后，在回放或玩家统计的传送过滤设置中开启「传送区识别」。</small>
+        <small>拖动地图框选矩形。保存后，在回放或玩家统计的传送识别设置中开启「传送区识别」。</small>
         <button className="primary" aria-pressed={drawing} disabled={busy} onClick={()=>{select(null);draw(!drawing)}}>
           {drawing?<><X/>取消绘制</>:<><Scan/>{box?"重新绘制":"绘制传送区"}</>}
         </button>

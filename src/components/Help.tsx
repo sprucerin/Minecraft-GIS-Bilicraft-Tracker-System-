@@ -1,9 +1,9 @@
-import {useEffect, useId, useRef, useState} from "react";
+import {useEffect, useId, useRef, useState, type ReactNode} from "react";
 import {CircleHelp} from "lucide-react";
 
 // Native popovers stay above scroll containers and modal dialogs. The browser
 // handles light dismissal and Escape, including when a dialog is underneath.
-export function Help({label,children}:{label:string;children:string}) {
+export function Help({label,children}:{label:string;children:ReactNode}) {
   const id=useId();
   const trigger=useRef<HTMLButtonElement>(null);
   const note=useRef<HTMLSpanElement>(null);

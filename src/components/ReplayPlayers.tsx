@@ -23,8 +23,8 @@ export function ReplayPlayers({players,roster,toggle,recolor}:Props){
   const multi=roster.length>1;
   const full=roster.length>=playerColors.length;
   return <details className="group playerPicker" open>
-    <summary><Users/>玩家<small>{roster.length} / {playerColors.length}</small></summary>
-    <input aria-label="搜索玩家 ID" type="search" placeholder="搜索玩家 ID" value={search} onChange={e=>find(e.target.value)}/>
+    <summary><Users/>回放玩家<small>{roster.length} / {playerColors.length}</small></summary>
+    <input aria-label="搜索玩家 ID" type="search" placeholder="搜索玩家" value={search} onChange={e=>find(e.target.value)}/>
     <select aria-label="选择玩家" value="" onChange={e=>{toggle(e.target.value);find("")}}>
       <option value="" disabled>{!list.length?"没有匹配的玩家":full?"已选满，选择已选玩家可移除":"选择玩家 · 可多选"}</option>
       {list.map(p=>{

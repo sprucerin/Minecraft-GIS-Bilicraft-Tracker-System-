@@ -50,7 +50,7 @@ export function DataExport({app,close}:{app:State;close:()=>void}){
       </div>
       {!list.players.length && <small>此时段没有玩家记录。</small>}
       {names && <>
-        <input type="search" aria-label="筛选导出玩家" placeholder="搜索玩家 ID" value={search} onChange={e=>find(e.target.value)}/>
+        <input type="search" aria-label="筛选导出玩家" placeholder="搜索玩家" value={search} onChange={e=>find(e.target.value)}/>
         <div className="exportPlayers">
           {!matches?.length && <small>没有匹配的玩家</small>}
           {matches?.map(name=><label key={name}><input type="checkbox" checked={names.includes(name)}
@@ -58,7 +58,7 @@ export function DataExport({app,close}:{app:State;close:()=>void}){
         </div>
       </>}
     </>}
-    {format==="json" && <small>包含已保存的系统设置、地图网址、显示时区、完整黑名单、告警规则和所选记录的异常标记。{!names && range.kind==="all"?"完整导出包含人工标注和本地模型。":"筛选导出不含人工标注和模型。"}请谨慎分享。导入此文件将整体替换数据。</small>}
+    {format==="json" && <small>包含已保存的系统设置、地图网址、显示时区、完整黑名单、告警规则和所选记录的异常标记。{!names && range.kind==="all"?"完整导出包含人工标注和传送识别模型。":"筛选导出不含人工标注和传送识别模型。"}请谨慎分享。导入此文件将整体替换数据。</small>}
     {valid?<a className="button primary" href={"/api/export/"+format+"?"+q} download><Download/>导出 {count} 人 · {format==="json"?"JSON":"CSV"}</a>:
       <button disabled><Download/>导出</button>}
   </Modal>;

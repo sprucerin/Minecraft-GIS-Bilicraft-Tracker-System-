@@ -31,8 +31,14 @@ function partialDistance(s: Reader, name: string, sessionStart: number, from: nu
 export function sessionsIn(s: Reader, name: string, from: number, to: number,
   options?: MileageOptions & { rule?: TravelRule; arrive?: (timestamp: number) => void }): OnlineSession[] {
   const measure=options?.rule===undefined?undefined:mileage(s,name,options.rule,options);
-  const rows = s.sql("SELECT * FROM sessions WHERE playerName=? AND coalesce(endTime,startTime+round(durationSeconds*1000))>=? AND startTime<=? ORDER BY startTime DESC");
-  return rows.all(name, from, to).map(row => {
+  const cut=options?.patchFrom;
+  // An advancing left edge may shorten a session even when its last move
+  // predates the updated suffix. Recompute that boundary session as well.
+  const base="SELECT * FROM sessions WHERE playerName=? AND coalesce(endTime,startTime+round(durationSeconds*1000))>=? AND startTime<=?";
+  const order=" ORDER BY startTime DESC";
+  const rows=cut===undefined?s.sql(base+order).all(name,from,to):
+    s.sql(base+" AND (endTime IS NULL OR endTime>=? OR startTime<?)"+order).all(name,from,to,cut,from);
+  return rows.map(row => {
     const start = Number(row.startTime);
     const end = Number(row.endTime ?? start + Math.round(Number(row.durationSeconds) * 1000));
     const a = Math.max(start, from), b = Math.min(end, to);

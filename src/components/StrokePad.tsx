@@ -1,4 +1,5 @@
 import {useState,type PointerEvent} from "react";
+import {ChevronRight} from "lucide-react";
 import "./strokePad.css";
 
 type Values={width:number;alpha:number};
@@ -17,8 +18,8 @@ export function StrokePad({label,width,alpha,change}:Props){
     const y=clamp(Math.round((e.clientY-r.top)*11/r.height-.5),0,10);
     return {width:(x+1)*25,alpha:100-y*10};
   }
-  return <details className="strokeControl">
-    <summary><span>{label}宽度与不透明度</span><output>{w}% · {a}%</output></summary>
+  return <details className="settingDisclosure strokeControl">
+    <summary><ChevronRight aria-hidden/><span>{label}宽度与不透明度</span><output>{w}% · {a}%</output></summary>
     <div className="strokePad" role="group" aria-label={label+"样式"} tabIndex={0}
       aria-description="左右键调整宽度，上下键调整不透明度"
       onKeyDown={e=>{

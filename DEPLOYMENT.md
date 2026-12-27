@@ -1,6 +1,6 @@
 # MGIS 内测部署与维护
 
-适用于 MGIS 网站版 0.9.0-alpha.1，推荐 Ubuntu Server 24.04 LTS、x86-64、本地 SSD 和支持 Compose 规范的 `docker compose` 插件（V2 或 V5）。**默认仅供宿主机和 SSH 隧道访问。不要直接发布管理端，也不要把开发端口开放给访客。** 管理员只有一个共享口令。访客端没有独立账号，能看到全部玩家位置与历史轨迹。先通过受控网络做内测。
+适用于 MGIS 网站版 0.9.1，推荐 Ubuntu Server 24.04 LTS、x86-64、本地 SSD 和支持 Compose 规范的 `docker compose` 插件（V2 或 V5）。**默认仅供宿主机和 SSH 隧道访问。不要直接发布管理端，也不要把开发端口开放给访客。** 管理员只有一个共享口令。访客端没有独立账号，能看到全部玩家位置与历史轨迹。先通过受控网络做内测。
 
 ## 1. 选对运行方式
 
@@ -67,11 +67,11 @@ sudo docker run --rm hello-world
 
 ## 3. 获取代码和准备配置
 
-**先确认版本标签已经推送到 GitHub**。本次内测使用 `v0.9.0-alpha.1`。服务器按标签检出代码，`main` 保留本地稳定版。开发工作树的 `web/preparation` 分支和本地提交历史无需上传。私有仓库请先配置自己的 GitHub SSH 密钥或凭据管理器，不要把令牌放进仓库地址。
+**先确认版本标签已经推送到 GitHub**。当前网站版使用 `v0.9.1`。服务器按标签检出代码，`main` 保留本地稳定版。开发工作树的 `web/preparation` 分支和本地提交历史无需上传。私有仓库请先配置自己的 GitHub SSH 密钥或凭据管理器，不要把令牌放进仓库地址。
 
 ```bash
 REPO='https://github.com/sprucerin/Minecraft-GIS-Bilicraft-Tracker-System-.git'
-REV='v0.9.0-alpha.1'
+REV='v0.9.1'
 git clone --no-checkout "$REPO" "$HOME/mgis"
 cd "$HOME/mgis"
 git switch --detach "refs/tags/$REV"
@@ -140,7 +140,7 @@ curl -fsS http://127.0.0.1:3000/api/public/summary
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3001/api/status
 ```
 
-应看到 `healthy`、与检出版本一致的 `0.9.0-alpha.1`、`{"ok":true}`、玩家和点数统计，最后一行是未认证管理请求的 `401`。健康检查验证访客进程、主库文件及读取和管理端认证门槛，不依赖外部地图是否在线。`unless-stopped` 可在故障退出和 Docker 重启后自动恢复。手动停止的服务需要手动启动。单纯标为 unhealthy 不会自动重启，应排查原因。
+应看到 `healthy`、与检出版本一致的 `0.9.1`、`{"ok":true}`、玩家和点数统计，最后一行是未认证管理请求的 `401`。健康检查验证访客进程、主库文件及读取和管理端认证门槛，不依赖外部地图是否在线。`unless-stopped` 可在故障退出和 Docker 重启后自动恢复。手动停止的服务需要手动启动。单纯标为 unhealthy 不会自动重启，应排查原因。
 
 ## 5. 从自己的电脑访问
 
@@ -276,7 +276,11 @@ sudo env MGIS_DATA_DIR="$RESTORED" docker compose run --rm --no-deps mgis check
 
 ## 8. 可选的访客域名、宿主机 Caddy 和 HTTPS
 
-**只有准备开放受限内测时才做这一节**。Compose 不会安装或启动 Caddy。推荐为 MGIS 使用独立子域名并部署在站点根路径，例如 `https://mgis.example.com`，不能直接挂到 `/mgis/` 子路径。域名 A 记录指向服务器公网 IPv4，有可用 IPv6 才设置 AAAA。由宿主机统一管理 80、443 和证书。先完成第 12 节的准入评估，确认没有其他进程冲突，再按证书验证方式开放所需端口。
+**已有站点升级时检查缓存策略。** 重新构建容器不会更改宿主机的 Caddy 配置。如果旧的 MGIS 访客站点在 `reverse_proxy` 中使用了 `header_down Cache-Control "private, no-store"`，请备份该站点配置，仅移除这条统一覆盖规则，验证配置后再重载。保留现有域名、访问限制及请求头过滤。应用会让访客首页每次重新验证，带内容哈希的脚本和样式允许浏览器长期复用，瓦片短期缓存，玩家位置、轨迹、统计与管理数据仍使用 `no-store`。不要对整个 `/api/` 开启共享缓存。
+
+**准备开放访客访问时才做这一节**。Compose 不会安装或启动 Caddy。推荐为 MGIS 使用独立子域名并部署在站点根路径，例如 `https://mgis.example.com`，不能直接挂到 `/mgis/` 子路径。域名 A 记录指向服务器公网 IPv4，有可用 IPv6 才设置 AAAA。由宿主机统一管理 80、443 和证书。先完成第 12 节的准入评估，确认没有其他进程冲突，再按证书验证方式开放所需端口。
+
+没有域名时保持两个代理变量为空，继续用 SSH。准备好域名后，从下面三种方式中选一种。公开访客版使用方式一。首次安装时先保持云防火墙关闭网站端口，等配置校验并加载成功后再开放 TCP 80、443，供自动签发证书、HTTP 跳转和 HTTPS 访问使用。不要对公网放行 3000、3001 或开发端口。管理员仍然通过 SSH 隧道访问。
 
 **Linux**，先查询 MGIS 容器所在的独立网桥网关。
 
@@ -310,33 +314,127 @@ sudo apt update
 sudo apt install -y caddy
 ```
 
-[独立站点示例](deploy/Caddyfile.example) 默认只允许文档保留地址 `192.0.2.10/32`。在实际文件中替换域名、访客回环端口和内测人员的固定出口 IP，多个地址用空格分隔。示例要求客户端直接连到 Caddy，不适用于前置 CDN 或另一级代理。没有固定出口 IP 时优先保留 SSH 或使用受控 VPN，不要直接删除准入限制。
+### 方式一，访客直接打开网站，无需账号或密码
+
+[公开访客配置](deploy/Caddyfile.public.example) 只转发到访客端，管理端仍需 SSH 隧道及管理员密码。任何人都可以读取玩家位置、历史轨迹、统计并在本机导出图片和视频。设置、标注、模型管理、原始数据导入导出和备份仍由管理端独立提供。切换前确认愿意公开上述数据，核对第 12 节的资源限制和访问边界。
+
+**Linux，首次安装**。在新版项目根目录执行，编辑时替换域名和访客端口。已有共享口令站点时跳过这组命令。
+
+```bash
+sudo install -d -m 0755 /etc/caddy/sites
+sudo test ! -e /etc/caddy/sites/mgis.caddy &&
+  sudo install -o root -g caddy -m 0640 deploy/Caddyfile.public.example /etc/caddy/sites/mgis.caddy
+sudoedit /etc/caddy/sites/mgis.caddy
+```
+
+**Linux，从共享口令版切换**。只更新 Docker 镜像不会移除宿主机的登录框。先更新到包含公开配置的版本。在项目根目录执行，以下示例适用于原站点配置为 `/etc/caddy/sites/mgis-beta.caddy` 且 Caddy 主文件已经导入该目录的服务器。先核对域名和访客端口，将 `mgis.example.com` 换成实际域名，端口按需替换 `3000`。原配置备份在导入目录之外，不要重复定义同一域名。不会删除已有口令哈希。
+
+```bash
+sudo bash -eu <<'PUBLIC'
+site=/etc/caddy/sites/mgis-beta.caddy
+test -f "$site"
+grep -q 'basic_auth' "$site"
+backup=$(mktemp -d /srv/mgis/caddy-backup.XXXXXXXX)
+cp -a "$site" "$backup/site"
+echo "原站点备份在 $backup/site"
+domain=mgis.example.com
+test "$domain" != mgis.example.com || { echo '请先替换域名'; exit 1; }
+port=3000
+sed -e "s/mgis[.]example[.]com/$domain/g" -e "s/:3000/:$port/g" deploy/Caddyfile.public.example > "$backup/public"
+install -o root -g caddy -m 0640 "$backup/public" "$site"
+if ! (sudo -u caddy -H caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && systemctl reload caddy); then
+  cp -a "$backup/site" "$site"
+  echo "未能切换，已恢复原配置文件"
+  exit 1
+fi
+PUBLIC
+```
+
+回退时将上述输出的备份路径替换下面的示例路径，随后验证和重载。原口令哈希必须仍在原处。
+
+```bash
+sudo cp -a /srv/mgis/caddy-backup.XXXXXXXX/site /etc/caddy/sites/mgis-beta.caddy &&
+  sudo -u caddy -H caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
+  sudo systemctl reload caddy
+```
+
+### 方式二，按固定出口 IP 放行
+
+[固定 IP 站点示例](deploy/Caddyfile.example) 默认只允许文档保留地址 `192.0.2.10/32`。在实际文件中替换域名、访客回环端口和内测人员的固定出口 IP，多个地址用空格分隔。示例要求客户端直接连到 Caddy，不适用于前置 CDN 或另一级代理。
 
 ```bash
 sudo install -d -m 0755 /etc/caddy/sites
 sudo cp -n deploy/Caddyfile.example /etc/caddy/sites/mgis.caddy
 sudoedit /etc/caddy/sites/mgis.caddy
+```
+
+### 方式三，保留邀请制内测口令
+
+[共享口令站点示例](deploy/Caddyfile.beta.example) 使用 Caddy 2.8 及以上版本的 [basic_auth](https://caddyserver.com/docs/caddyfile/directives/basic_auth)。浏览器弹出登录框时用户名填 `beta`，密码使用独立的内测口令。进入后仍是普通访客，所有获准者都能查看完整位置及轨迹。仅邀请相互信任的小组。不要复用管理员密码，不要将口令放入网址、Git、聊天记录或前端代码。
+
+**Linux，首次准备**。已有 `/srv/mgis/beta/mgis-beta` 和站点模板时跳到下一段。以下命令使用独立目录，遇到已有目录会停止。
+
+```bash
+cd "$HOME/mgis"
+sudo bash -eu -o pipefail <<'BETA'
+umask 077
+mkdir -m 0700 /srv/mgis/beta
+install -m 0600 deploy/Caddyfile.beta.example /srv/mgis/beta/
+cd /srv/mgis/beta
+openssl rand -base64 18 | tr '+/' '-_' > visitor-password
+hash=$(caddy hash-password --algorithm bcrypt < visitor-password)
+printf 'beta %s\n' "$hash" > mgis-beta
+BETA
+```
+
+**Linux，使用已准备的文件**。只在自己的 SSH 终端用 `sudo cat /srv/mgis/beta/visitor-password` 查看口令。确认已存入密码管理器并能取回后，可删除这一个明文文件。Caddy 只需要哈希文件。下面按官方服务用户组 `caddy` 配置。将站点内的 `mgis.example.com` 换为实际域名，端口与 `MGIS_VISITOR_PORT` 一致。不要加入管理端口。已有同名站点时先核对内容，避免重复定义同一域名。
+
+```bash
+sudo bash -eu <<'SITE'
+test ! -e /etc/caddy/credentials/mgis-beta
+test ! -e /etc/caddy/sites/mgis-beta.caddy
+install -d -o root -g caddy -m 0750 /etc/caddy/credentials
+install -d -m 0755 /etc/caddy/sites
+install -o root -g caddy -m 0640 /srv/mgis/beta/mgis-beta /etc/caddy/credentials/mgis-beta
+install -o root -g caddy -m 0640 /srv/mgis/beta/Caddyfile.beta.example /etc/caddy/sites/mgis-beta.caddy
+SITE
+sudoedit /etc/caddy/sites/mgis-beta.caddy
+```
+
+哈希文件不要放入站点通配导入目录。口令泄露或有人退出时需要整组换密。用 `caddy hash-password --algorithm bcrypt` 在终端交互输入新口令，将输出的哈希替换到 `/etc/caddy/credentials/mgis-beta` 的 `beta` 后面，同步更新暂存的哈希并清理旧明文。按下节校验和重载后，使用全新隐私窗口确认旧口令失效。共享口令无法单独撤销某个人的权限。
+
+### 首次安装时校验并加载站点
+
+```bash
 sudo cp -a /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak-$(date +%Y%m%d%H%M%S)"
 sudoedit /etc/caddy/Caddyfile
 ```
 
-保留已有站点和全局配置。仅在主文件尚未包含该目录时，在站点块外单独增加一行，避免重复导入。
+保留已有站点和全局配置。新安装时移除自带的 `:80` 欢迎页示例。仅在主文件尚未包含该目录时，在站点块外单独增加一行，避免重复导入。
 
 ```caddyfile
 import /etc/caddy/sites/*.caddy
 ```
 
 ```bash
-sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
+sudo -u caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile &&
   sudo systemctl reload caddy
 sudo journalctl -u caddy -n 50 --no-pager
 ```
 
-**Windows PowerShell，在获准的客户端上**。换成实际 HTTPS 域名。第一条应显示公开摘要，第二条应返回 404，未授权来源应为 403。不要向访客域名发送管理员密码。
+**Windows PowerShell，证书签发后**。换成实际 HTTPS 域名。公开访客版用全新隐私窗口访问时应直接进入地图。以下第一条应返回摘要，第二条为 404。固定 IP 方式下，获准的客户端应能读取摘要，访问设置应为 404，未授权来源应为 403。共享口令方式下，以下两条不带口令的请求都应为 401。不要向访客域名发送管理员密码。
 
 ```powershell
 curl.exe -fsS https://mgis.example.com/api/public/summary
 curl.exe -s -o NUL -w "%{http_code}\n" https://mgis.example.com/api/settings
+```
+
+共享口令方式再做以下检查。按提示输入内测口令，摘要应可读取，设置和原始数据导出应为 404。最后关闭手机 Wi-Fi，用移动数据和隐私窗口验证登录、热力图、轨迹回放及玩家统计。只在域名正确、HTTPS 证书有效时输入口令。
+
+```powershell
+curl.exe --user beta -fsS https://mgis.example.com/api/public/summary
+curl.exe --user beta -sS -o NUL -w "%{http_code}\n" https://mgis.example.com/api/settings
+curl.exe --user beta -sS -o NUL -w "%{http_code}\n" https://mgis.example.com/api/database/export
 ```
 
 - [Caddy 反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) 保留 Host，生成转发协议与主机头。应用按实际 TCP 对端、精确域名、HTTPS 协议和请求 Origin 校验，拒绝来源不匹配的请求。不会把 X-Forwarded-For 当作登录身份。访客服务不接收管理权限，示例也剥离 Cookie、Authorization 和上游 Set-Cookie。管理端拒绝转发头，只允许本地 Host 和同源请求。`/healthz` 留给回环探针。
@@ -347,12 +445,29 @@ curl.exe -s -o NUL -w "%{http_code}\n" https://mgis.example.com/api/settings
 
 **Linux**。使用同一个终端依次执行。更新前记录当前 Git 提交、镜像和真实挂载路径。若有未提交修改先停止更新，单独处理差异，不要强制重置工作树。不要在维护窗口启动另一个采集实例。
 
+**曾下载早期 v0.9.1 的用户**。该版本沿用同一标签更新。若本机的 `v0.9.1` 指向 `5573211`，先在下方核对远端发布分支与标签指向同一提交，再单独更新旧标签。首次安装或标签已更新时跳过这一步。此操作不切换工作目录，后续仍需备份并重建程序。
+
+```bash
+(
+  set -eu
+  cd "$HOME/mgis"
+  OLD_TAG=ed374c45852d2708cbf3b0a803fc2c9fc096521c
+  test "$(git rev-parse refs/tags/v0.9.1)" = "$OLD_TAG"
+  git fetch --no-tags origin refs/tags/v0.9.1
+  TARGET=$(git ls-remote origin refs/heads/publish/0.9.1 | cut -f1)
+  test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$TARGET"
+  git update-ref refs/tags/v0.9.1 "$(git rev-parse 'FETCH_HEAD^{tag}')" "$OLD_TAG"
+)
+```
+
+**通用更新步骤**
+
 ```bash
 cd "$HOME/mgis"
 git status --short
 git fetch --tags origin
 git tag --list 'v*' --sort=-creatordate | head -n 10
-NEW='替换为目标标签或完整提交号'
+NEW='v0.9.1'  # 升级到其他版本时替换这里的标签
 git rev-parse --verify "$NEW^{commit}"
 ```
 
@@ -499,7 +614,7 @@ sudo bash deploy/smoke.sh
 
 **公开内测之前逐项处理**
 
-- 当前是单管理员口令加 SSH，访客无应用级身份认证。应落实固定 IP 白名单、VPN 或统一身份认证，制定账号撤销、管理员多因素验证、登录限速、操作审计与密钥轮换方案。未经评审不把管理端接到公网。
+- 当前是单管理员口令加 SSH，访客无应用级身份认证。公开模式下所有人都能访问访客端。限制名单内测时改用共享口令、固定 IP 白名单或 VPN。对管理端制定账号撤销、多因素验证、登录限速、操作审计与密钥轮换方案。未经评审不把管理端接到公网。
 - 核对 HTTPS、站点隔离、真实代理链和防火墙。限制容器外连，阻止访问云元数据和无关内网服务，审核管理员输入及导入备份里的地图源网址。应用目前不提供完整的上游地址白名单。
 - 对重型查询、瓦片请求、大文件导入、训练、备份和磁盘用量设置监控、告警、并发与频率限制。验证预期并发下的 CPU、内存、SQLite 读写延迟和上游配额。明确单机故障期间可接受的采集空档，定期验证异机恢复。
 - 访客页面会向浏览器传输精确坐标和历史时间，禁用原始文件导出无法阻止自行记录。确认参与者知情、数据保留政策和第三方头像服务的使用范围。核查发布版本、依赖和基础镜像的安全公告。

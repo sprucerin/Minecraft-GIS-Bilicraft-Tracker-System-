@@ -1,7 +1,7 @@
 import { bakeHeatmap, type BakeHeatmapOptions, type BakedHeatmap } from "./heatmapBaker.ts";
 import type { Bounds } from "../map/coordinates.ts";
 
-export type HeatStyle = Pick<BakeHeatmapOptions, "radius" | "intensity" | "colorPalette">;
+export type HeatStyle = Pick<BakeHeatmapOptions, "radius" | "intensity" | "colorPalette" | "curve">;
 
 export function dispose(b?: BakedHeatmap | null) {
   if (b && "close" in b.canvas) b.canvas.close();

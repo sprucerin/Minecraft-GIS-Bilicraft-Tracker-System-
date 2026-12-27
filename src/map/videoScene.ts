@@ -2,20 +2,23 @@ import Map from "ol/Map.js";
 import View from "ol/View.js";
 import {unByKey} from "ol/Observable.js";
 import type BaseLayer from "ol/layer/Base.js";
-import {fromExtent,minecraft,toMap} from "./coordinates";
+import {fromExtent,minecraft,toMap,type Bounds} from "./coordinates";
 import {liveBasemap} from "./live";
 import {surface} from "./raster";
 import {groupLayers} from "./playback";
 import {followCamera,sceneTracks,type ReplayJob} from "./replayScene";
 import {setTracks,paintTracks,setStations} from "./railLayers";
-import {gridFeatures,markerFeatures,replace,vectorLayers,visibility} from "./vectors";
+import {gridFeatures,markerFeatures,radarFeatures,replace,vectorLayers,visibility} from "./vectors";
 import {readSources,readVector} from "../utils/capture";
 import {atTime} from "../utils/replay";
-import {speedAt} from "../utils/track";
-import {instant} from "../utils/timeZone";
+import {overlap} from "./overlap";
+import {videoPanel} from "./videoPanel";
+import {panelWidth} from "../utils/videoPlan";
+import {videoExtent} from "../utils/videoPlan";
+import {heatFrames,type HeatJob} from "./heatVideo";
 
+export type VideoJob = (ReplayJob & {full?:Bounds}) | HeatJob;
 type Ctx = CanvasRenderingContext2D;
-type Cursors = ReturnType<typeof atTime>[];
 
 function stage(width:number,height:number,layers:BaseLayer[],ratio=1) {
   const target=surface(width,height).canvas;
@@ -47,8 +50,10 @@ async function waitForBase(map:Map,base:ReturnType<typeof liveBasemap>,signal:Ab
   });
 }
 
-async function prepareWorld(job:ReplayJob,world:string,width:number,height:number,signal:AbortSignal) {
-  const {layers,style,records,camera}=job;
+async function prepareWorld(job:VideoJob,world:string,width:number,height:number,signal:AbortSignal) {
+  const {layers,camera,full}=job;
+  const replay="axis" in job?job:undefined;
+  const extent=full && videoExtent(full,width,height);
   const same=world===camera.world;
   const saved=same?job.vectors:{};
   const focus=same?job.focus:undefined, system=same?job.system:"";
@@ -58,30 +63,41 @@ async function prepareWorld(job:ReplayJob,world:string,width:number,height:numbe
     layers.markers && job.markers ? saved.markers ?? readVector(world,"markers",signal).then(v=>v.markers) : undefined
   ]);
   signal.throwIfAborted();
-  const tracks=sceneTracks(records,world,style);
-  const paths=groupLayers(tracks,world,false);
+  const tracks=replay?sceneTracks(replay.records,world,replay.style):[];
+  const paths=groupLayers(tracks.map(t=>({...t,labels:false})),world,false);
   const vectors=vectorLayers();
   visibility(vectors,layers);
   if(rail){setTracks(vectors,rail);paintTracks(vectors,rail,focus,system,layers.railWidth/100)}
   if(markers)replace(vectors.markers,markerFeatures(markers,layers));
+  if("heat" in job && layers.radar){
+    const dots=radarFeatures(job.players,world);
+    for(const f of dots)f.unset("label");
+    replace(vectors.radar,dots);
+  }
   const overlays=[...Object.values(vectors),...paths.layers];
   // Fetch tiles at output pixel resolution. Keep labels and routes readable
   // at all output sizes by rendering vectors in logical pixels.
-  const ratio=height/900;
+  const ratio=Math.min(height/900,width/900);
   const overlay=stage(width,height,overlays,ratio);
-  const base=sources.length?liveBasemap(sources,()=>{},true):undefined;
+  const base=sources.length?liveBasemap(sources,()=>{},true,full):undefined;
   const background=base?stage(width,height,[base.layer]):undefined;
   const fit=Math.max(camera.width/width,camera.height/height);
-  let center=toMap(camera.view.x,camera.view.z), zoom=camera.resolution;
+  let center=extent?.center ?? toMap(camera.view.x,camera.view.z), zoom=camera.resolution;
+  function paint(ctx:Ctx,image:HTMLCanvasElement){
+    if(extent)ctx.drawImage(image,extent.x,extent.y,extent.w,extent.h,0,0,width,height);
+    else ctx.drawImage(image,0,0);
+  }
   let previous=0;
-  return {world,async draw(ctx:Ctx,time:number){
-    const cursors=tracks.map(t=>atTime(t.rows,time,style.speed,style.smooth));
-    const follow=followCamera(cursors,job.follow,[camera.width,camera.height],zoom);
+  const score=(i:number,time:number)=>rail && layers.overlap && replay
+    ? overlap(rail,tracks[i].rows,time,replay.style.speed,replay.style.smooth) : undefined;
+  return {world,score,async draw(ctx:Ctx,time:number,heat?:CanvasImageSource){
+    const cursors=replay?tracks.map(t=>atTime(t.rows,time,replay.style.speed,replay.style.smooth)):[];
+    const follow=!full && replay && followCamera(cursors,replay.follow,[camera.width,camera.height],zoom);
     const moved=!previous || (follow && (follow.resolution!==zoom ||
       follow.center[0]!==center[0] || follow.center[1]!==center[1]));
     if(moved){
       if(follow){center=follow.center;zoom=follow.resolution}
-      const resolution=zoom*fit;
+      const resolution=extent?.resolution ?? zoom*fit;
       if(background && base){
         background.view.setCenter(center);
         background.view.setResolution(resolution);
@@ -99,12 +115,19 @@ async function prepareWorld(job:ReplayJob,world:string,width:number,height:numbe
     if(background){
       ctx.save();
       ctx.filter="brightness("+layers.light+"%)";
-      ctx.drawImage(background.target,0,0);
+      paint(ctx,background.target);
       ctx.restore();
     }
-    paths.update(cursors,time,layers.rail && layers.overlap ? rail??null : undefined);
-    overlay.map.renderSync();
-    ctx.drawImage(overlay.target,0,0);
+    if(heat){
+      ctx.globalAlpha=layers.heatAlpha/100;
+      ctx.drawImage(heat,0,0,width,height);
+      ctx.globalAlpha=1;
+    }
+    if(replay || moved){
+      paths.update(cursors,time);
+      overlay.map.renderSync();
+    }
+    paint(ctx,overlay.target);
   },dispose(){
     background?.dispose();
     base?.dispose();
@@ -113,63 +136,24 @@ async function prepareWorld(job:ReplayJob,world:string,width:number,height:numbe
   }};
 }
 
-function captions(ctx:Ctx,job:ReplayJob,world:string,time:number,cursors:Cursors,progress:number){
-  ctx.save();
-  const unit=ctx.canvas.height/900;
-  ctx.scale(unit,unit);
-  const width=ctx.canvas.width/unit;
-  function panel(x:number,y:number,w:number,h:number){
-    ctx.fillStyle="rgba(9,18,30,.89)";
-    ctx.strokeStyle="#52657d";
-    ctx.lineWidth=1;
-    ctx.beginPath();
-    ctx.roundRect(x,y,w,h,11);
-    ctx.fill();ctx.stroke();
-  }
-  ctx.textBaseline="middle";
-  const font=' "Segoe UI","Microsoft YaHei UI",sans-serif';
-  ctx.font="600 20px"+font;
-  const clock=instant(time);
-  const speed=Number(job.rate.toPrecision(6))+"×";
-  const timeWidth=ctx.measureText(clock).width;
-  panel(28,28,Math.ceil(timeWidth+ctx.measureText(speed).width+67),52);
-  ctx.fillStyle="#f1f6fc";
-  ctx.fillText(clock,46,54);
-  ctx.fillStyle="#ffba5c";
-  ctx.fillText(speed,73+timeWidth,54);
-  const label="Minecraft GIS   /   "+world;
-  const w=Math.ceil(ctx.measureText(label).width+36);
-  panel(width-w-28,28,w,52);
-  ctx.fillStyle="#e5edf6";
-  ctx.fillText(label,width-w-10,54);
-  const y=858-34*cursors.length;
-  panel(28,y-12,650,34*cursors.length+18);
-  cursors.forEach((f,i)=>{
-    const p=job.style.roster[i], row=y+15+34*i;
-    ctx.fillStyle=cursors.length>1?p.tint:job.style.mode==="solid"?job.style.solid:f?.idle?"#fabb66":"#7ef4d4";
-    ctx.font="600 20px"+font;
-    ctx.fillText(p.name,46,row,195);
-    ctx.fillStyle="#e5edf6";
-    ctx.font="19px"+font;
-    if(!f || f.gap){
-      ctx.fillText(f?.teleport?"传送中":!f || !job.axis.online(time)?"离线":"无定位",260,row);
-      return;
-    }
-    ctx.fillText(f.idle?"挂机":f.world,260,row,136);
-    const speed=speedAt(job.records[i].trajectory,f,job.style.speed);
-    ctx.fillText(speed.toFixed(1)+" 米/秒",414,row,117);
-    ctx.fillText("海拔 "+Math.round(f.y)+" 米",546,row,117);
-  });
-  ctx.fillStyle="#314056";
-  ctx.fillRect(0,894,width,6);
-  ctx.fillStyle="#ffba5c";
-  ctx.fillRect(0,894,width*progress,6);
-  ctx.restore();
-}
-
-export function videoScene(ctx:Ctx,job:ReplayJob,signal:AbortSignal) {
+export function videoScene(ctx:Ctx,job:VideoJob,signal:AbortSignal) {
+  const {width,height}=ctx.canvas;
+  const mapWidth=width-panelWidth(height);
+  const panel=videoPanel(ctx,mapWidth,job);
   let scene:Awaited<ReturnType<typeof prepareWorld>> | undefined;
-  const {records,axis,style,follow}=job;
+  if("heat" in job){
+    const frames=heatFrames(ctx,mapWidth,job,signal,async(target,image)=>{
+      scene??=await prepareWorld(job,job.camera.world,mapWidth,height,signal);
+      await scene.draw(target,0,image);
+    });
+    return {async draw(_progress:number,i:number,total:number){
+        const frame=await frames.drawFrame(i,total);
+        panel.heat(job,frame,i/(total-1));
+      },
+      dispose(){frames.dispose();scene?.dispose()}};
+  }
+  const {records,axis,style}=job;
+  const follow=job.full?undefined:job.follow;
   return {async draw(progress:number){
     const time=axis.time(progress*axis.length);
     const cursors=records.map(r=>atTime(r.trajectory,time,style.speed,style.smooth));
@@ -178,9 +162,9 @@ export function videoScene(ctx:Ctx,job:ReplayJob,signal:AbortSignal) {
     if(scene?.world!==world){
       scene?.dispose();
       scene=undefined;
-      scene=await prepareWorld(job,world,ctx.canvas.width,ctx.canvas.height,signal);
+      scene=await prepareWorld(job,world,mapWidth,height,signal);
     }
     await scene.draw(ctx,time);
-    captions(ctx,job,world,time,cursors,progress);
+    panel.replay(job,world,time,cursors,progress,scene.score);
   },dispose(){scene?.dispose()}};
 }

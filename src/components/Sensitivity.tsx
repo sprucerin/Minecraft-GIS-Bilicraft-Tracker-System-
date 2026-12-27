@@ -1,6 +1,7 @@
 import {useEffect,useId,useState} from "react";
 import {sensitivityThreshold} from "../travel";
 import {Help} from "./Help";
+import {RangeInput} from "./RangeInput";
 import "./travelFilter.css";
 
 export function Sensitivity({value,apply,help}:{value:number;apply:(n:number)=>void;help:string}){
@@ -18,7 +19,7 @@ export function Sensitivity({value,apply,help}:{value:number;apply:(n:number)=>v
       <Help label="传送识别灵敏度">{help}</Help>
       <output htmlFor={id}>{level}</output>
     </div>
-    <input id={id} type="range" min={0} max={100} value={level} onChange={e=>preview(e.target.valueAsNumber)}
+    <RangeInput id={id} min={0} max={100} value={level} onChange={e=>preview(e.target.valueAsNumber)}
       onBlur={()=>{if(draft!==undefined){apply(draft);preview(undefined)}}}/>
     <div className="scoreTicks">{[0,50,75,100].map((n,i)=><button type="button" key={n}
       aria-pressed={level===n} onClick={()=>{preview(undefined);apply(n)}}>{["保守","标准","灵敏","最高"][i]}</button>)}</div>

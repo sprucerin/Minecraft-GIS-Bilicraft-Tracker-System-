@@ -18,7 +18,7 @@ import { jumpIndex,routeIndex,type Trail } from "../utils/replay.ts";
 import { toMap, type XY } from "./coordinates.ts";
 
 type Playback = {
-  width?:number; opacity?:number;
+  width?:number; opacity?:number; labels?:boolean;
   rows: Sample[]; name: string; scale: ColorScale; speed:TravelRule;
   smooth: boolean; showTeleports: boolean; trail:Trail; fade:boolean;
 };
@@ -110,7 +110,7 @@ export function segments(rows: Sample[], world: string, speed:TravelRule, palett
 }
 
 export function playbackLayers(track: Playback, world: string, interactive = true) {
-  const { rows, speed, scale, name, smooth, showTeleports, trail,fade,width=1,opacity=1 } = track;
+  const { rows, speed, scale, name, smooth, showTeleports, trail,fade,width=1,opacity=1,labels=true } = track;
   const {tint}=scale;
   const seconds=Number(trail)||0;
   const index=!interactive || trail==="position"?null:routeIndex(rows,name,speed,smooth);
@@ -127,8 +127,8 @@ export function playbackLayers(track: Playback, world: string, interactive = tru
   history.getSource()!.addFeatures(features);
   const marker = new Feature(new Point([0, 0])), line = new Feature(new LineString([]));
   const style = (color: string) => new Style({
-    image: dot(color, 6), text: new Text({text:name,offsetX:11,textAlign:"left",font:"bold 13px system-ui",
-      fill:new Fill({color}),stroke:new Stroke({color:"#142434",width:3})})
+    image: dot(color, 6), text: labels ? new Text({text:name,offsetX:11,textAlign:"left",font:"bold 13px system-ui",
+      fill:new Fill({color}),stroke:new Stroke({color:"#142434",width:3})}) : undefined
   });
   const active = style(tint??"#7ef4d4"), idle = style(tint??"#fabb66");
   const scoreText=new Text({offsetX:11,offsetY:16,textAlign:"left",font:"bold 13px system-ui",
@@ -178,9 +178,9 @@ export function playbackLayers(track: Playback, world: string, interactive = tru
       const xy = toMap(p.x,p.z);
       marker.getGeometry()!.setCoordinates(xy);
       const label=p.idle?idle:active;
-      const value=rail?overlap(rail,rows,time,speed,smooth):undefined;
-      if(rail!==undefined){
-        scoreText.setText("重合度 "+(value===undefined?"—":value+"%"));
+      const value=labels && rail?overlap(rail,rows,time,speed,smooth):undefined;
+      if(labels && rail!==undefined){
+        scoreText.setText("铁路匹配度 "+(value===undefined?"—":value+"%"));
         scoreText.getFill()!.setColor(overlapColor(value));
         marker.setStyle([label,scoreStyle]);
       }else marker.setStyle(label);

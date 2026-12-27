@@ -14,7 +14,7 @@ export function MapSearch({index,world,choose}:{index:Place[];world:string;choos
     if(!e.currentTarget.contains(e.relatedTarget)) show(false);
   }}>
     <Search/>
-    <input type="search" aria-label="地图搜索" placeholder="坐标、玩家、车站、线路、星门或地标"
+    <input type="search" aria-label="地图搜索" placeholder="坐标、玩家、地标等" title="搜索坐标、玩家、车站、线路、星门或地标"
       value={text} onChange={e=>{set(e.target.value);show(true);select(0)}}
       onFocus={e=>{show(true);e.target.select()}} onKeyDown={e=>{
         if(e.nativeEvent.isComposing)return;

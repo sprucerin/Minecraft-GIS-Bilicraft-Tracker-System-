@@ -1,6 +1,7 @@
 import {StrokePad} from "./StrokePad";
+import {RangeInput} from "./RangeInput";
 import React, { useEffect, useId, useRef, useState } from "react";
-import { ArrowUpFromLine, ChevronDown, Clock3, Globe, X, Layers, LoaderCircle } from "lucide-react";
+import { ArrowUpFromLine, ChevronDown, ChevronLeft, Clock3, Globe, X, Layers, LoaderCircle } from "lucide-react";
 import { Help } from "./Help";
 import { errorText, post, instant, localTimes, rangeInZone, type Range } from "../utils/api";
 import type { TimeRange } from "../shared";
@@ -91,7 +92,7 @@ export function FileImport({
       const s = data.stats;
       if(s.displayZone!==undefined)selectZone(s.displayZone);
       await refresh();
-      notify(`已导入 ${s.playersCount} 人 · ${s.totalPoints} 点。采集已暂停。`);
+      notify(`已导入 ${s.playersCount} 人 · ${s.totalPoints} 个轨迹点。采集已暂停。`);
     } catch (e) {
       notify("导入失败 · " + errorText(e));
     } finally {
@@ -110,7 +111,7 @@ export function ImportButton({
 }: {
   app: State;
 }) {
-  return <button className="primary" onClick={app.importFile}><ArrowUpFromLine />导入 JSON</button>;
+  return <button className="primary" onClick={app.importFile}><ArrowUpFromLine />导入并替换数据</button>;
 }
 export const timeNames: Record<TimeRange, string> = {
   "1h": "1 小时",
@@ -189,7 +190,7 @@ export function Slide({
   return <div className="slide">
     <span><label htmlFor={id}>{label}</label>{help && <Help label={label}>{help}</Help>}
       <output>{value} {unit}</output></span>
-    <input id={id} type="range" min={min} max={max} value={value} onChange={e => set(+e.target.value)} />
+    <RangeInput id={id} min={min} max={max} value={value} onChange={e => set(+e.target.value)} />
   </div>;
 }
 
@@ -233,8 +234,8 @@ export function LayerList({
     <Toggle label="铁路与站名" on={layers.rail} change={rail=>set({...layers,rail})}
       help={exporting?undefined:"按线路颜色显示铁路和车站。点击线路查看沿途车站，点击车站查看经过的线路和换乘信息。"}/>
     {layers.rail && <div className="markerTypes railOptions">
-      {replay && <Toggle label="计算线路重合度" on={layers.overlap} change={overlap=>set({...layers,overlap})}
-        help="离铁路越近、移动方向与线路越平行，得分越高。往返得分相同，垂直穿越或相距 12 米及以上时单次得分为零。停留时只看距离。当前与过去 30 秒的连续轨迹各占一半。大于 80% 显示绿色，30% 至 80% 黄色，10% 至不足 30% 橙色，低于 10% 红色。重合度不能证明玩家乘车。"/>}
+      {replay && <Toggle label="计算铁路匹配度" on={layers.overlap} change={overlap=>set({...layers,overlap})}
+        help="离铁路越近、移动方向与线路越平行，得分越高。往返得分相同，垂直穿越或相距 12 米及以上时单次得分为零。停留时只看距离。当前与过去 30 秒的连续轨迹各占一半。大于 80% 显示绿色，30% 至 80% 黄色，10% 至不足 30% 橙色，低于 10% 红色。铁路匹配度不能证明玩家乘车。"/>}
       <StrokePad label="铁路" width={layers.railWidth} alpha={layers.railAlpha} change={(railWidth,railAlpha)=>set({...layers,railWidth,railAlpha})}/>
     </div>}
   </div>;
@@ -246,19 +247,47 @@ export function LayerList({
 }
 
 export function Sidebar({
-  title, icon, footer,
+  title, icon, footer, collapsible=false,
   children
 }: {
   title: string;
   icon: React.ReactNode;
   footer?: React.ReactNode;
+  collapsible?:boolean;
   children: React.ReactNode;
 }) {
   const [open, toggle] = useState(false);
-  return <aside className={open ? "opened" : ""}>
-    <h2 className="sideTitle desktopTitle">{icon}{title}</h2>
-    <button className="sideTitle mobileTitle" aria-expanded={open} onClick={() => toggle(!open)}>{icon}{title}<ChevronDown /></button>
-    <div className="sideContent">{children}</div>
-    {footer && <div className="sideFoot">{footer}</div>}
+  const [folded,fold]=useState(false);
+  const [sliding,slide]=useState(false);
+  const id=useId();
+  const controls=footer?id+" "+id+"-footer":id;
+  const action=(folded?"展开":"收起")+title+"侧栏";
+  const mobile=React.useSyncExternalStore(watchMobile,isMobile);
+  const hidden=mobile?!open:folded;
+  useEffect(()=>{
+    // A tab switch or a change to reduced motion can cancel transitionend.
+    if(!sliding)return;
+    const timer=window.setTimeout(()=>slide(false),320);
+    return ()=>clearTimeout(timer);
+  },[sliding,folded]);
+  return <aside className={[open && "opened",collapsible && "foldable",folded && "folded",
+    sliding && !mobile && "sliding"].filter(Boolean).join(" ")}
+    onTransitionEnd={e=>{if(e.target===e.currentTarget && e.propertyName==="margin-left")slide(false)}}>
+    {collapsible && <button className="sideHandle" type="button" aria-label={action} title={action}
+      aria-controls={controls} aria-expanded={!folded} onClick={()=>{
+        slide(!matchMedia("(prefers-reduced-motion: reduce)").matches);
+        fold(v=>!v);
+      }}><ChevronLeft aria-hidden/></button>}
+    <h2 className="sideTitle desktopTitle" aria-hidden={hidden}>{icon}{title}</h2>
+    <button className="sideTitle mobileTitle" type="button" aria-controls={controls} aria-expanded={open} onClick={() => toggle(!open)}>{icon}{title}<ChevronDown /></button>
+    <div className="sideContent" id={id} inert={hidden}>{children}</div>
+    {footer && <div className="sideFoot" id={id+"-footer"} inert={hidden}>{footer}</div>}
   </aside>;
+}
+
+const isMobile=()=>matchMedia("(max-width:820px)").matches;
+function watchMobile(update:()=>void){
+  const media=matchMedia("(max-width:820px)");
+  media.addEventListener("change",update);
+  return ()=>media.removeEventListener("change",update);
 }

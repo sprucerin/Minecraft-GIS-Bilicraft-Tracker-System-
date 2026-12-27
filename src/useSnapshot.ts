@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlayerStats } from "./types";
 import type { ViewStatus } from "./visitor";
 import { api, errorText } from "./utils/api";
+import {maintainReplays} from "./utils/replayCache";
+import {usePageVisible} from "./usePageVisible";
 
 export function useSnapshot<T extends { status: ViewStatus }>(
   endpoint: string,
@@ -15,18 +17,40 @@ export function useSnapshot<T extends { status: ViewStatus }>(
   const [busy, setBusy] = useState(false);
   const current = useRef<Snapshot | null>(null);
   const seq = useRef(0);
+  const visible=usePageVisible();
   const sync = useCallback(async (force = false) => {
     const n = ++seq.current;
     try {
-      const info = await api<T>(endpoint, {
+      const old = current.current;
+      const status=old?.status as ViewStatus & {settingsRevision?:number;modelRevision?:number}|undefined;
+      const suffix=!force && status?.settingsRevision ? "?settingsRevision="+status.settingsRevision+
+        "&modelRevision="+status.modelRevision+"&generation="+status.generation : "";
+      const info = await api<T>(endpoint+suffix, {
         signal: AbortSignal.timeout(12000)
       });
-      const old = current.current;
+      if(suffix && old && "settings" in old && !("settings" in info))Object.assign(info,{settings:old.settings});
+      if(suffix && old && "analysisModel" in old.status && "modelRevision" in info.status &&
+         status?.generation===info.status.generation && info.status.modelRevision===status.modelRevision){
+        Object.assign(info.status,{analysisModel:old.status.analysisModel});
+      }
       await prepare?.(info, old);
-      const players = force || old?.status.revision !== info.status.revision || old?.status.generation !== info.status.generation ? await api<PlayerStats[]>("players", {
-        signal: AbortSignal.timeout(15000)
-      }) : old.players;
+      const reuse=!force && old && old.status.generation===info.status.generation && old.status.snapshotId===info.status.snapshotId;
+      let players=old?.players??[];
+      if(!reuse || old.status.playersRevision!==info.status.playersRevision){
+        const cursor=reuse?"&since="+old.status.playersRevision+"&generation="+old.status.generation:"";
+        const change=await api<{players:PlayerStats[];partial:boolean;version:number;generation:number}>("players?sync=1"+cursor,{
+          signal:AbortSignal.timeout(15000)
+        });
+        if(change.generation!==info.status.generation)return;
+        if(change.partial && reuse){
+          const next=new Map(players.map(p=>[p.name,p]));
+          for(const p of change.players)next.set(p.name,p);
+          players=[...next.values()].sort((a,b)=>b.lastSeen-a.lastSeen);
+        }else players=change.players;
+        info.status.playersRevision=change.version;
+      }
       if (n !== seq.current) return;
+      if(__VISITOR__ && info.status.snapshotId!==old?.status.snapshotId)void maintainReplays(info.status.snapshotId);
       const snapshot = {
         ...info,
         players
@@ -51,6 +75,7 @@ export function useSnapshot<T extends { status: ViewStatus }>(
     }
   }, [sync]);
   useEffect(() => {
+    if(!visible)return;
     let stopped = false,
       timer: number;
     async function tick() {
@@ -58,15 +83,10 @@ export function useSnapshot<T extends { status: ViewStatus }>(
       if (!stopped) timer = window.setTimeout(tick, 5000);
     }
     void tick();
-    const wake = () => {
-      if (!document.hidden) void sync();
-    };
-    document.addEventListener("visibilitychange", wake);
     return () => {
       stopped = true;
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", wake);
     };
-  }, [sync]);
+  }, [sync,visible]);
   return { data, offline, busy, manual, refresh };
 }

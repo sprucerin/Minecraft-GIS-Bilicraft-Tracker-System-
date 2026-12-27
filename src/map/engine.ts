@@ -188,7 +188,7 @@ export function createEngine(target: HTMLElement, scale: HTMLElement, handlers: 
       if (e.dragging) return;
       const {x,z} = fromMap(e.coordinate);
       const label = map.forEachFeatureAtPixel(e.pixel, f => f.get("label") as string || undefined, {
-        layerFilter: l => l.get("trains") || l === vectors.markers || l === vectors.rail || l === vectors.stations || l === vectors.radar, hitTolerance: 3
+        layerFilter: l => l === vectors.markers || l === vectors.rail || l === vectors.stations || l === vectors.radar, hitTolerance: 3
       });
       target.style.cursor = label && pick.getActive() && !drag.getActive() ? "pointer" : "";
       handlers.hover(Math.round(x),Math.round(z),label);

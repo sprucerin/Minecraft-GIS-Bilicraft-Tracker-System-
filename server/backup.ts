@@ -242,7 +242,7 @@ export class Backups {
     return folder;
   }
   async resize(){
-    if(this.running)throw Error("正在备份，请稍后调整槽位");
+    if(this.running)throw Error("正在备份，请稍后调整自动备份保留份数");
     this.running=true;
     try{await this.rotate()}finally{this.running=false}
   }

@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
+import {usePageVisible} from "../usePageVisible";
 import {BrainCircuit,ChartNoAxesCombined,ChevronLeft,ChevronRight,ClipboardCheck,EyeOff,History,Pause,Play,Shuffle,SkipForward,Undo2,X} from "lucide-react";
 import {modes,tags,type Example,type LabStatus,type Sample,type Tag,type Target} from "../learning";
 import {api,post,instant,fmt,errorText} from "../utils/api";
@@ -6,6 +7,7 @@ import {defaultLayers} from "../map/vectors";
 import {sampleSpeed} from "../map/sampleOverlay";
 import {MapView} from "./MapView";
 import {Toggle,type State} from "./common";
+import {RangeInput} from "./RangeInput";
 import {ScoreCard} from "./TeleportInfo";
 import {scanQuery} from "./learningQuery";
 import {TrainingPanel} from "./TrainingPanel";
@@ -61,13 +63,13 @@ function Clip({app,data}:{app:State;data:Example}){
         <button className="icon" title="下一点" disabled={point===last} onClick={()=>move(point+1)}><ChevronRight/></button>
         <div className="clipAxis">
           <div style={{left:(index-1)*100/last+"%",width:100/last+"%"}}/>
-          <input type="range" min={0} max={last} step={1} value={point} aria-label="标注回放记录点"
-            aria-valuetext={`第 ${point+1} 个记录点，共 ${rows.length} 个`} onChange={e=>move(e.target.valueAsNumber)}/>
+          <RangeInput min={0} max={last} step={1} value={point} aria-label="标注回放轨迹点"
+            aria-valuetext={`第 ${point+1} 个轨迹点，共 ${rows.length} 个`} onChange={e=>move(e.target.valueAsNumber)}/>
         </div>
         <select aria-label="标注回放倍速" value={rate} onChange={e=>speed(Number(e.target.value))}>{[1,2,5,10,20].map(n=><option key={n} value={n}>{n}×</option>)}</select>
       </div>
       <div className="row between">
-        <output>记录点 {point+1} / {rows.length}　X {current.x}　Y {current.y}　Z {current.z}　速度 {sampleSpeed(data.speeds[point])}
+        <output>轨迹点 {point+1} / {rows.length}　X {current.x}　Y {current.y}　Z {current.z}　速度 {sampleSpeed(data.speeds[point])}
           {current.endTime>current.timestamp && <>　停留 {fmt((current.endTime-current.timestamp)/1000)} 秒</>}
         </output>
         <small>金色为待判断段，白圈为当前点。速度按上一点到该点计算。</small>
@@ -123,12 +125,13 @@ export function LearningPage({app,target}:{app:State;target?:Target}){
       if(n===version.current)update(info);
     }catch(e){fail(errorText(e))}
   },[]);
-  useEffect(()=>{void refresh()},[refresh,app.status.analysisModel]);
+  const visible=usePageVisible();
+  useEffect(()=>{if(visible)void refresh()},[refresh,app.status.analysisModel,visible]);
   useEffect(()=>()=>{ctrl.current?.abort();version.current++},[]);
   useEffect(()=>{
-    if(!state?.job?.running)return;
+    if(!visible || !state?.job?.running)return;
     const id=setInterval(refresh,1000);return ()=>clearInterval(id);
-  },[refresh,state?.job?.running]);
+  },[refresh,state?.job?.running,visible]);
   useEffect(()=>{
     if(!history)return;
     const controller=new AbortController();
@@ -231,7 +234,7 @@ export function LearningPage({app,target}:{app:State;target?:Target}){
     <header className="labHead">
       <div className="labTabs">{(["labels","training","reports"] as const).map((key,i)=>{
         const Icon=[ClipboardCheck,BrainCircuit,ChartNoAxesCombined][i];
-        return <button key={key} onClick={()=>{open(key);fail("")}} aria-pressed={key===tab}><Icon/>{["样本标注","模型训练","性能评估"][i]}</button>;
+        return <button key={key} onClick={()=>{open(key);fail("")}} aria-pressed={key===tab}><Icon/>{["样本标注","模型训练","模型评估"][i]}</button>;
       })}</div>
       <div className="labTotals">{counts && choices.map(t=><span key={t}>{tags[t]} <b>{counts[t]}</b></span>)}
         <span>使用中 <b>{modes[active?.mode??"manual"]}</b></span></div>
@@ -269,8 +272,8 @@ export function LearningPage({app,target}:{app:State;target?:Target}){
         </div>
       </div>
       {data?<Evidence data={data} blind={blind || forced} app={app}/>:<div className="labEvidence">
-        <h3>样本进度</h3><p>训练与验证候选 <b>{(state?.development.move??0)+(state?.development.jump??0)}</b></p>
-        <small>每一条标注只写入本地学习库。「无法确定」不会用于训练。独立盲测按会话留出，这些会话里自行挑选的片段仅用于复查。</small>
+        <h3>样本进度</h3><p>可用训练与验证样本 <b>{(state?.development.move??0)+(state?.development.jump??0)}</b></p>
+        <small>标注仅保存到服务器的学习库。「无法确定」不会用于训练。独立盲测按会话留出，这些会话里自行挑选的片段仅用于复查。</small>
         <p>独立盲测 <b>{state?.holdout??0}</b></p><button onClick={()=>open("training")}><BrainCircuit/>查看训练条件</button>
       </div>}
     </div>:state && <TrainingPanel app={app} state={state} report={tab==="reports"} refresh={refresh} fail={fail}

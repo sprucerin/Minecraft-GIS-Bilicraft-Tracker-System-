@@ -1,13 +1,13 @@
-.jumpPin{background:#102231;color:#82f3ce;border:2px solid currentColor;border-radius:20px;display:flex;align-items:center;gap:4px;padding:4px 8px;white-space:nowrap;box-shadow:0 2px 6px #02091680;font-size:12px;font-weight:700;pointer-events:none}
+.jumpPin{background:var(--surface);color:#82f3ce;border:2px solid currentColor;border-radius:20px;display:flex;align-items:center;gap:4px;padding:4px 8px;white-space:nowrap;box-shadow:0 2px 6px #02091680;font-size:12px;font-weight:700;pointer-events:none}
 .jumpPin.arrival{color:#ffd184}
-.jumpInfo{position:absolute;z-index:7;bottom:52px;right:20px;width:min(385px,calc(100% - 40px));max-height:calc(100% - 65px);overflow:auto;overscroll-behavior:contain;background:#101b29fa;border:1px solid #3c516a;border-radius:12px;box-shadow:0 10px 24px #02070f66;padding:13px 15px;display:grid;gap:10px;font-size:13px;color:#c6d6e5;overflow-wrap:anywhere}
+.jumpInfo{position:absolute;z-index:7;bottom:52px;right:20px;width:min(385px,calc(100% - 40px));max-height:calc(100% - 65px);overflow:auto;overscroll-behavior:contain;background:var(--surface);border:1px solid #3c516a;border-radius:12px;box-shadow:0 10px 24px #02070f66;padding:13px 15px;display:grid;gap:10px;font-size:13px;color:#c6d6e5;overflow-wrap:anywhere}
 .jumpInfo.left{left:20px;right:auto}
-.jumpInfo>.row:first-child{position:sticky;top:-13px;background:#101b29;z-index:1;margin:-13px -15px 0;padding:12px 15px 6px}
+.jumpInfo>.row:first-child{position:sticky;top:-13px;background:var(--surface);z-index:1;margin:-13px -15px 0;padding:12px 15px 6px}
 .jumpInfo .icon{width:26px;height:26px}
 .jumpInfo .row b{font-size:15px;display:flex;align-items:center;gap:7px}
 .jumpInfo i{width:24px;border-top:3px dashed}
 .jumpInfo strong,.jumpFacts b{color:var(--fg)}
-.jumpFacts{display:flex;justify-content:space-between;font-size:12px;color:var(--sub);gap:8px;background:#0b1521;padding:10px;border-radius:7px}
+.jumpFacts{display:flex;justify-content:space-between;font-size:12px;color:var(--sub);gap:8px;background:var(--bg);padding:10px;border-radius:7px}
 .jumpFacts b,.jumpEnd small{display:block;margin-top:3px;font-variant-numeric:tabular-nums}
 .jumpEnd{display:flex;gap:8px;font-size:12px;line-height:1.55}
 .jumpEnd svg,.jumpPin svg{width:16px;height:16px;flex-shrink:0}

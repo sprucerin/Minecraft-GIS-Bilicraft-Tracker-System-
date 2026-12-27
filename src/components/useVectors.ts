@@ -1,4 +1,5 @@
 import {useEffect,useState} from "react";
+import {usePageVisible} from "../usePageVisible";
 import {cached,storeCache} from "../map/cache";
 import type {Layers,Vectors} from "../map/vectors";
 import {readVector} from "../utils/capture";
@@ -11,13 +12,14 @@ const ttl=300000;
 
 function useFeed(app:ViewState,world:string,kind:Kind,active:boolean,visible:boolean) {
   const tag=app.status.mapId;
+  const foreground=usePageVisible();
   const site=kind==="rail"?app.map.railway:app.map.markers;
   const key=world+"/"+kind;
   const [entry,show]=useState<Entry & {key:string}>();
   const [loading,pending]=useState(false);
   useEffect(()=>{
     pending(false);
-    if(!active || !site)return;
+    if(!active || !site || !foreground)return;
     const token=new AbortController(), {signal}=token;
     let timer:number;
     const name=kind==="rail"?"铁路":"地标";
@@ -54,7 +56,7 @@ function useFeed(app:ViewState,world:string,kind:Kind,active:boolean,visible:boo
     }
     void update();
     return ()=>{token.abort();clearTimeout(timer)};
-  },[tag,world,kind,key,active,visible,site]);
+  },[tag,world,kind,key,active,visible,site,foreground]);
   return {data:entry?.tag===tag && entry.key===key ? entry.data:undefined, loading};
 }
 

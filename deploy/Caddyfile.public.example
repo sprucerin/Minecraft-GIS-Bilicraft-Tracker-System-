@@ -1,0 +1,16 @@
+# 公开只读访客站点。替换域名与访客端口，管理端只通过 SSH 隧道访问。
+https://mgis.example.com {
+	header X-Robots-Tag "noindex, nofollow"
+	route {
+		@write not method GET HEAD
+		respond @write 405
+
+		reverse_proxy 127.0.0.1:3000 {
+			header_up -Authorization
+			header_up -Cookie
+			header_up -Forwarded
+			header_down -Set-Cookie
+			# 保留应用为不同资源设置的缓存策略。
+		}
+	}
+}

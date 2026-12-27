@@ -45,11 +45,11 @@ function FullComparison({run,app,queue}:Pick<Props,"run"|"app"|"queue">){
     finally{if(controller===ref.current)busy(false)}
   }
   return <div className="panel labComparison">
-    <div className="row between"><h3><Database/>全库预测对比</h3>
+    <div className="row between"><h3><Database/>全量轨迹识别对比</h3>
       {pending?<button onClick={()=>ref.current?.abort()}>取消分析</button>:
         <button disabled={app.travel.loading} onClick={compare}>{report?"重新分析":"分析全部轨迹"}</button>}</div>
     <small>按所选版本的参数和当前地图配置，比较全部保留的连续移动。结果只表示各方案的预测差异，不代表准确率。运行期间不会切换模型。</small>
-    {pending && <small role="status">正在扫描本地轨迹，可随时取消。</small>}
+    {pending && <small role="status">正在扫描全部轨迹，可随时取消。</small>}
     {error && <small className="warning">{error}</small>}
     {report && <>
       <div className="row between"><b>共 {fmt(report.total)} 段 · 三种可用方案有 {fmt(report.disagreements)} 段判断不同</b>

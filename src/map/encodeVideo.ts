@@ -4,8 +4,7 @@ import {
 } from "mediabunny";
 import {download} from "../utils/api";
 import {videoClock} from "../utils/replayTiming";
-import {videoScene} from "./videoScene";
-import type {ReplayJob} from "./replayScene";
+import {videoScene,type VideoJob} from "./videoScene";
 import {surface} from "./raster";
 
 type Size = {width:number; height:number; fps:number};
@@ -24,7 +23,7 @@ export async function videoProfile({width,height,fps}:Size) {
 
 export type Profile = Awaited<ReturnType<typeof videoProfile>>;
 
-export async function encodeVideo(job:ReplayJob,profile:Profile,file:FileSystemFileHandle|undefined,
+export async function encodeVideo(job:VideoJob,profile:Profile,file:FileSystemFileHandle|undefined,
   name:string,signal:AbortSignal,report:(done:number,total:number)=>void){
   const {width,height,fps,codec,mime}=profile;
   const clock=videoClock(job.seconds,fps);
@@ -55,7 +54,7 @@ export async function encodeVideo(job:ReplayJob,profile:Profile,file:FileSystemF
     for(let i=0;i<clock.frames;i++){
       signal.throwIfAborted();
       const f=clock.frame(i);
-      await scene.draw(f.progress);
+      await scene.draw(f.progress,i,clock.frames);
       signal.throwIfAborted();
       // Mediabunny applies encoder backpressure. Tile waits never advance the clock.
       await source.add(f.timestamp,f.duration);

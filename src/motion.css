@@ -1,0 +1,214 @@
+/* Sidebar width follows the existing workspace breakpoints. Its content stays
+   mounted so a hidden drawer retains its scroll position and all filters. */
+:root {
+  --ease-out:cubic-bezier(.2,.76,.26,1);
+  --ease-slide:cubic-bezier(.25,.8,.25,1);
+}
+.sideHandle {display:none}
+
+@media (width > 820px) {
+  .workbench:has(> .foldable) {overflow:clip}
+  aside.foldable {
+    --panel-width:292px;
+    position:relative;
+    z-index:5;
+    width:var(--panel-width);
+  }
+  aside.folded {margin-left:calc(-1 * var(--panel-width))}
+  .sideHandle {
+    display:flex;
+    position:absolute;
+    left:100%;
+    top:50%;
+    translate:0 -50%;
+    padding:0;
+    width:24px;
+    height:58px;
+    background:var(--surface);
+    border:1px solid #435165;
+    border-left-color:var(--surface);
+    border-radius:0 10px 10px 0;
+    color:var(--sub);
+    box-shadow:3px 4px 10px #080c162b;
+  }
+  .sideHandle svg {width:18px;height:18px;stroke-width:2.2}
+  .folded .sideHandle svg {rotate:180deg}
+  .folded .sideHandle {color:var(--gold)}
+  .sideHandle:not(:disabled):hover,.sideHandle:focus-visible {
+    color:var(--gold);
+    border-color:#a47b47;
+    border-left-color:var(--surface);
+  }
+  .sideHandle:focus-visible {outline-offset:-3px}
+  /* Use the wider map once and reveal it through the moving viewport.
+     No repeated OL resize, heat request or bitmap stretch during the slide. */
+  .sliding ~ .map > .mapTarget,.sliding ~ .playArea > .map > .mapTarget {
+    width:100vw;
+    left:50%;
+    right:auto;
+    translate:-50% 0;
+  }
+  /* A sliding map can cross both of the normal search breakpoints in one
+     gesture. Reserve space for its actual tools and move continuously. */
+  .workbench:has(> .foldable) .topSearch {
+    --start:210px;
+    --search-width:min(370px,max(260px,33%),calc(100% - var(--start) - 78px));
+    width:var(--search-width);
+    left:max(var(--start),calc(55% - var(--search-width) / 2));
+    top:26px;
+    right:auto;
+    transform:none;
+  }
+  .workbench:has(> .foldable) .frameControls:has(.heatActions + .railButton) ~ .topSearch {
+    --start:clamp(324px,calc(100% - 248px),360px);
+  }
+  .workbench:has(> .foldable) .heatActions + .railButton span {
+    max-width:clamp(60px,calc(100cqw - 512px),96px);
+  }
+  @media (max-width:1120px) {
+    aside.foldable {--panel-width:260px}
+  }
+  @media (prefers-reduced-motion:no-preference) {
+    aside.foldable.sliding {transition:margin-left .22s var(--ease-slide)}
+    .sideHandle svg {transition:rotate .22s var(--ease-slide)}
+  }
+}
+@media (820px < width <= 1040px) {
+  .playerStrip .timingFields label input[type=number] {width:78px}
+  .playerStrip .timingFields,.playerStrip .controls {gap:6px}
+  .playerStrip .controls .row {gap:4px}
+  .playerStrip .controls .row:last-child button {padding-inline:7px}
+}
+@media (820px < width <= 940px) {
+  .playerStrip .controls {display:grid;grid-template-columns:1fr auto}
+  .playerStrip .timingFields {grid-column:1/-1;grid-row:2;justify-self:center}
+  .playerStrip .timeLegend {flex-wrap:wrap}
+}
+@media (max-width:820px) {
+  /* Keep the same bottom handle on phones, including when switching between
+     desktop and touch layouts. The sheet does not resize the map underneath. */
+  aside.foldable:not(.opened) {translate:0 calc(100% - 45px)}
+  .workbench:has(> .foldable) {overflow:clip}
+  aside.foldable:not(.opened) .sideContent {display:flex}
+  aside.foldable:not(.opened) .sideFoot {display:block}
+  .foldable .mobileTitle {flex:none}
+  .foldable .sideTitle svg:first-child {transform:none}
+  @media (prefers-reduced-motion:no-preference) {
+    aside.foldable {transition:translate .24s var(--ease-slide)}
+    .mobileTitle svg:last-child {transition:transform .19s var(--ease-out)}
+  }
+}
+
+/* Native ranges retain an 18px hit area with a thin, high-contrast track. */
+@media (forced-colors:none) {
+  input[type=range] {
+    appearance:none;
+    background:transparent;
+    --track:linear-gradient(to right,var(--gold) var(--fill),#495568 var(--fill));
+    --thumb-ring:0 0 0 0 #ffba5c00;
+    --thumb-scale:1;
+    border-radius:6px;
+  }
+  input[type=range]:disabled {opacity:.5;cursor:default}
+  input[type=range]::-webkit-slider-runnable-track {
+    background:var(--track);
+    height:5px;
+    border-radius:5px;
+  }
+  input[type=range]::-moz-range-track {
+    background:var(--track);
+    height:5px;
+    border-radius:5px;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    appearance:none;
+    width:14px;
+    height:14px;
+    margin-top:-4.5px;
+    border-radius:50%;
+    background:var(--gold);
+    box-shadow:var(--thumb-ring);
+    transform:scale(var(--thumb-scale));
+    transition:transform .14s var(--ease-out),box-shadow .16s;
+  }
+  input[type=range]::-moz-range-thumb {
+    width:14px;
+    height:14px;
+    border:0;
+    border-radius:50%;
+    background:var(--gold);
+    box-shadow:var(--thumb-ring);
+    transform:scale(var(--thumb-scale));
+    transition:transform .14s var(--ease-out),box-shadow .16s;
+  }
+  input[type=range]:enabled:is(:hover,:focus-visible) {
+    --thumb-ring:0 0 0 4px #ffba5c26;
+    --thumb-scale:1.09;
+  }
+  input[type=range]:enabled:active {
+    --thumb-ring:0 0 0 6px #ffba5c38;
+    --thumb-scale:1.16;
+  }
+}
+@keyframes rise-in {
+  from {opacity:0;translate:0 6px}
+  to {opacity:1;translate:0 0}
+}
+@keyframes dialog-in {
+  from {opacity:0;translate:0 10px;scale:.985}
+  to {opacity:1;translate:0 0;scale:1}
+}
+@keyframes fade-in {from {opacity:0} to {opacity:1}}
+
+@media (prefers-reduced-motion:no-preference) {
+  /* No global "transition: all": never interpolate map coordinates, progress
+     values, video frames, scroll offsets or live data updates. */
+  button,.button {
+    transition:background-color .15s,color .15s,border-color .15s,
+      scale .14s var(--ease-out),translate .15s var(--ease-out),box-shadow .15s;
+  }
+  button:enabled:active:not(.sideHandle,.mobileTitle),.button:active {
+    scale:.965;
+    transition-duration:.065s;
+  }
+  select,input:not([type=checkbox],[type=range],[type=color]) {
+    transition:background-color .15s,border-color .15s,box-shadow .15s;
+  }
+  :is(select,input:not([type=checkbox],[type=range],[type=color])):enabled:focus:not([aria-invalid=true]) {
+    border-color:#b5864c;
+    box-shadow:0 0 0 3px #ffba5c12;
+  }
+  .toggle input {transition:background-color .17s,box-shadow .17s}
+  .toggle input::before {
+    transition:transform .19s cubic-bezier(.27,1.3,.52,1),background-color .16s,scale .14s;
+  }
+  .toggle:active input:enabled::before {scale:.83}
+  summary,summary::after,.strokePad,.curvePlot {transition:color .15s,border-color .15s,background-color .15s}
+  .heatMapping summary svg:last-child {transition:transform .18s var(--ease-out)}
+  .railButton svg:last-child {transition:rotate .18s var(--ease-out)}
+  .railButton[aria-expanded=true] svg:last-child {rotate:180deg}
+  .strokePad b {transition:scale .13s var(--ease-out),box-shadow .13s;transform-origin:0 0}
+  .strokePad:active b {scale:1.13}
+  .curvePlot circle {transition:fill .12s,stroke .12s}
+  @media (hover:hover) and (pointer:fine) {
+    :is(nav,.tools,.replayExports,.controls,.configHead) button:enabled:hover,
+    button.primary:enabled:hover {translate:0 -1px}
+    .primary:enabled:hover {box-shadow:0 3px 9px #ffba5c21}
+    .toggle:hover input:enabled {box-shadow:0 0 0 3px #a4b7ca1c}
+    .toggle:hover input:checked:enabled {box-shadow:0 0 0 3px #ffba5c21}
+    .sideContent .group summary:hover {color:#ffd69e}
+    .strokePad:hover,.curvePlot:hover {border-color:#62758e}
+  }
+  dialog[open] {animation:dialog-in .19s var(--ease-out)}
+  dialog[open]::backdrop {animation:fade-in .17s ease-out}
+  .toast,.railInfo,.jumpInfo,.measurePanel,.selection,.placeResults,.labelPrompt,.logs.expanded>div {
+    animation:rise-in .16s var(--ease-out);
+  }
+  .helpNote:popover-open {animation:fade-in .13s ease-out}
+  details[open]::details-content {animation:fade-in .16s var(--ease-out)}
+}
+@media (prefers-reduced-motion:reduce) {
+  *::before,*::after,dialog::backdrop {transition:none!important;animation:none!important}
+  input[type=range]::-webkit-slider-thumb {transition:none}
+  input[type=range]::-moz-range-thumb {transition:none}
+}

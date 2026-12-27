@@ -115,7 +115,7 @@ test("all player columns order both ways without moving pinned players out of th
   const first = {...s.find("a")!,isOnline:false,totalOnlineSeconds:100,totalAfkSeconds:80};
   const last = {...first,name:"z",isOnline:true,totalOnlineSeconds:500,totalAfkSeconds:100,
     totalDistanceTraveled:30,sessionCount:2,lastSeen:5000,pointsCount:2};
-  assert.deepEqual(Object.values(playerColumns),["玩家","状态","在线时长","活跃时长","挂机时长","活跃率","里程","点数","游戏会话数","最后记录"]);
+  assert.deepEqual(Object.values(playerColumns),["玩家","状态","在线时长","活跃时长","挂机时长","活跃占比","移动里程","轨迹点数","游戏会话数","最后记录"]);
   for (const key of Object.keys(playerColumns) as PlayerSortOption[]) {
     assert.equal(sortPlayers([last,first],key,"asc")[0],first);
     assert.equal(sortPlayers([first,last],key,"desc")[0],last);

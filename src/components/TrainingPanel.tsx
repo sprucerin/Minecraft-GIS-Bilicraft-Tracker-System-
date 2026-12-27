@@ -17,7 +17,7 @@ function Parameters({run}:{run:Summary}){
     <summary>优化参数与权重</summary>
     <p>速度 {fmt(t.velocity)} 米/秒 · 位移 {t.distance===null?"关闭":fmt(t.distance)+" 米"} · 星门 {fmt(t.radius)} 米 · /back 半衰期 {fmt(t.halfLife)} 秒</p>
     <div>{(Object.keys(weights) as (keyof typeof weights)[]).map(k=><span key={k}>{weights[k]} <b>×{t[k].toFixed(3)}</b></span>)}</div>
-    <small>训练起点为速度 {fmt(run.profile.speed)} 米/秒、位移 {run.profile.displacement??"∞"} 米、星门 {run.profile.radius} 米、/back {run.profile.back} 米，传送区{run.profile.zones?"开启":"关闭"}。权重为相对于原规则的倍率。</small>
+    <small>初始参数为速度 {fmt(run.profile.speed)} 米/秒、位移 {run.profile.displacement??"∞"} 米、星门 {run.profile.radius} 米、/back {run.profile.back} 米，传送区{run.profile.zones?"开启":"关闭"}。权重为相对于原规则的倍率。</small>
   </details>;
 }
 
@@ -47,25 +47,25 @@ export function TrainingPanel({state,app,report,refresh,fail,evaluate,inspect,qu
   }
   return <div key={String(report)} className="labPage"><div className="labContent">
     {!report && <div className="panel labTrain">
-      <div className="row between"><h2><BrainCircuit/>本地训练</h2>
+      <div className="row between"><h2><BrainCircuit/>模型训练</h2>
         {job?.running?<button onClick={()=>action("cancel")}><Square/>取消训练</button>:
           <button className="primary" disabled={!ready || busy || training.loading} onClick={()=>action("train?"+training.query)}><Play/>开始训练</button>}
       </div>
-      <div className="labCounters"><div>训练与验证候选<b>{valid}</b></div><div>正常移动<b>{move}</b></div>
+      <div className="labCounters"><div>可用训练与验证样本<b>{valid}</b></div><div>正常移动<b>{move}</b></div>
         <div>传送<b>{jump}</b></div><div>独立盲测<b>{state.holdout}</b></div></div>
       <div className="row between">
         <small>自然盲测 · {state.blindCounts.natural.move} 移动 / {state.blindCounts.natural.jump} 传送　　分层盲测 · {state.blindCounts.challenge.move} 移动 / {state.blindCounts.challenge.jump} 传送</small>
         <button disabled={busy || job?.running} onClick={more}>继续标注 <ArrowRight/></button>
       </div>
       {!ready && <small>至少需要 20 条有效开发样本，正常移动和传送各至少 4 条，共至少 3 个会话，每类至少分布在两个会话中。</small>}
-      <small>{!runs.length?"首次训练可以使用推荐起点。":"进入本页时沿用上次训练参数。"}点击「开始训练」会自动分组验证，完成后点「查看评估」。训练不会切换正在使用的方案。</small>
-      {!state.available && <span className="warning">未检测到本地 Python 环境。请在项目目录运行 npm run setup:training。</span>}
+      <small>{!runs.length?"首次训练可以使用推荐初始参数。":"进入本页时沿用上次训练参数。"}点击「开始训练」会自动分组验证，完成后点「查看评估」。训练不会切换正在使用的方案。</small>
+      {!state.available && <span className="warning">服务器未检测到 Python 环境。请在项目目录运行 npm run setup:training。</span>}
       {job && <div className="labProgress" role="status"><span>{job.message} {job.running?job.progress+"%":""}</span>
         {job.running && <progress max={100} value={job.progress}/>}{job.error && <small className="warning">{job.error}</small>}</div>}
       <TravelFilter filter={training}/>
-      <div className="row"><button disabled={busy || job?.running} onClick={()=>training.set(app.travel.values)}>恢复当前参数</button>
+      <div className="row"><button disabled={busy || job?.running} onClick={()=>training.set(app.travel.values)}>恢复当前使用的参数</button>
         <button disabled={busy || job?.running} onClick={()=>training.set(v=>({...v,
-          speed:60,gate:20,displacement:2000,back:12,sensitivity:50,on:{gate:true,displacement:true,zone:true,back:true}}))}>使用推荐起点</button>
+          speed:60,gate:20,displacement:2000,back:12,sensitivity:50,on:{gate:true,displacement:true,zone:true,back:true}}))}>使用推荐初始参数</button>
         <small>速度 60 米/秒 · 星门 20 米 · 位移 2000 米 · /back 12 米 · 开启传送区。</small></div>
     </div>}
     <div className="panel">

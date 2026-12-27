@@ -7,7 +7,7 @@ import type { HeatmapPoint,PlayerStats } from "../src/types.ts";
 import { playersIn, sessionsIn } from "./statistics.ts";
 import { personalActivity, serverActivity } from "./activity.ts";
 
-function range(q: Request["query"]) {
+export function range(q: Request["query"]) {
   return timeWindow(String(q.timeRange ?? "all"), q.customStartTime == null ? undefined : Number(q.customStartTime), q.customEndTime == null ? undefined : Number(q.customEndTime));
 }
 
@@ -75,17 +75,19 @@ export function heatmap(s: Store, q: Request["query"]) {
   };
 }
 
-export function trajectory(s: Store, name: string, q: Request["query"], rule?:TravelRule, audience: "admin" | "visitor" = "admin") {
+export function trajectory(s: Store, name: string, q: Request["query"], rule?:TravelRule, audience: "admin" | "visitor" = "admin", patchFrom?:number) {
   const [from, to] = range(q);
   // Visitors reuse cached scores without constructing, copying or serializing explanations.
   const replay = rule && q.view !== "sessions";
   const evidence = replay && audience === "admin" ? new Map<number,ScoreDetail>() : undefined;
   const candidates = replay && audience === "visitor" ? new Map<number,JumpSummary>() : undefined;
-  const sessions = q.view === "points" && !rule ? [] : sessionsIn(s,name,from,to,{rule,evidence,candidates});
+  const sessions = q.view === "points" && !rule ? [] : sessionsIn(s,name,from,to,{rule,evidence,candidates,patchFrom});
   const trajectory = [];
   if (q.view !== "sessions") {
-    const rows = s.sql("SELECT " + fields + " FROM points WHERE name=? AND endTime>=? AND timestamp<=? ORDER BY timestamp,id").iterate(name, from, to);
-    let broken = true;
+    const rows = patchFrom===undefined
+      ? s.sql("SELECT " + fields + " FROM points WHERE name=? AND endTime>=? AND timestamp<=? ORDER BY timestamp,id").iterate(name,from,to)
+      : s.sql("SELECT " + fields + " FROM points WHERE name=? AND timestamp BETWEEN ? AND ? ORDER BY timestamp,id").iterate(name,patchFrom,to);
+    let broken = patchFrom===undefined;
     for (const row of rows) {
       const p = asPoint(row);
       if (q.world && q.world !== "all" && p.world !== q.world) {

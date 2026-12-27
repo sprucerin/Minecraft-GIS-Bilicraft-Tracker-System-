@@ -4,7 +4,6 @@ import { useTravelFilter } from "./components/TravelFilter";
 import { useEffect, useCallback, useRef, useState } from "react";
 import { readPreference, zoneKey } from "./utils/timeZone";
 import logo from "./gis.svg";
-import { version } from "../package.json";
 import { RefreshCw, Map, Route, Users, BrainCircuit, Settings, X, AlertCircle } from "lucide-react";
 import {validLimits,type Limits} from "./positionAlerts";
 import { useSnapshot } from "./useSnapshot";
@@ -31,10 +30,10 @@ async function prepare(info: Summary, old: Summary | null) {
     } catch { /* Local storage may be unavailable. The original rule is retained on error. */ }
   }
   // Keep the replay classifier stable across unchanged five-second status polls.
-  if(old && JSON.stringify(old.settings.teleportZones)===JSON.stringify(info.settings.teleportZones)){
+  if(old && old.settings!==info.settings && JSON.stringify(old.settings.teleportZones)===JSON.stringify(info.settings.teleportZones)){
     info.settings.teleportZones=old.settings.teleportZones;
   }
-  if(old && JSON.stringify(old.status.analysisModel)===JSON.stringify(info.status.analysisModel)){
+  if(old && old.status.analysisModel!==info.status.analysisModel && JSON.stringify(old.status.analysisModel)===JSON.stringify(info.status.analysisModel)){
     info.status.analysisModel=old.status.analysisModel;
   }
 }
@@ -60,7 +59,7 @@ export default function App() {
     }
   }, [notice]);
   const travel=useTravelFilter(data?data.status.mapId+":"+data.status.serverStartTime:"",data?.settings.teleportZones,!!data?.settings.railwayUrl,data?.status.analysisModel);
-  if (!data) return <div className="veil">{offline ? "无法连接本地服务" : "正在读取数据库…"}<button onClick={refresh}>重新连接</button></div>;
+  if (!data) return <div className="veil">{offline ? "无法连接 MGIS 服务" : "正在读取数据库…"}<button onClick={refresh}>重新连接</button></div>;
   const app: State = {
     travel,
     annotate:target=>{selectSample(target);setPage("learning")},
@@ -89,7 +88,7 @@ export default function App() {
     <header className="top">
       <div className="brand">
         <img src={logo} alt="" />
-        <span>Minecraft <strong>GIS</strong><small>v{version}</small></span>
+        <span>Minecraft <strong>GIS</strong><small>v{__MGIS_VERSION__}</small></span>
       </div>
       <nav aria-label="主导航">{tabs.map(([id, text, Icon]) => <button key={id} onClick={() => go(id)} aria-current={page === id ? "page" : undefined}><Icon />{text}</button>)}</nav>
       <div className="system"><span className="metric"><Users/>{s.currentOnlineCount} 在线</span>

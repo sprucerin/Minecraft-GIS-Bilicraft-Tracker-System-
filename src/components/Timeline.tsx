@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {ChevronsLeft,ChevronsRight,ZoomIn,ZoomOut} from "lucide-react";
 import {clock,date,instant} from "../utils/api";
+import {RangeInput} from "./RangeInput";
 import {lastWhere,eventLabels,type EventKind,type ReplayPlayer,type Span} from "../utils/replay";
 import type {playbackAxis} from "../utils/track";
 
@@ -76,8 +77,15 @@ export function Timeline({lanes,roster,axis,time,move,range}:Props){
         }
       });
     }
-    const observer=new ResizeObserver(draw);observer.observe(el);draw();
-    return ()=>observer.disconnect();
+    // Let CSS stretch the existing strip during a resize. Re-rasterize the
+    // lanes at the settled width instead of scanning every span each frame.
+    let timer:number;
+    const observer=new ResizeObserver(()=>{
+      clearTimeout(timer);
+      timer=window.setTimeout(draw,70);
+    });
+    observer.observe(el);draw();
+    return ()=>{clearTimeout(timer);observer.disconnect()};
   },[lanes,axis,start,span]);
   const hit=(lane:number,v:number)=>{
     const tol=span*5/(canvas.current?.clientWidth||1);
@@ -110,7 +118,7 @@ export function Timeline({lanes,roster,axis,time,move,range}:Props){
         <button title="下一次传送" disabled={!next} onClick={()=>next&&move(next.start,next.world)}><ChevronsRight/></button>
         <button title="缩小时间轴" disabled={width>=1} onClick={()=>zoom(2)}><ZoomOut/></button>
         <button title="放大时间轴" disabled={span<=1000} onClick={()=>zoom(.5)}><ZoomIn/></button>
-        {width<1 && <button onClick={()=>setView({left:0,width:1})}>全段</button>}
+        {width<1 && <button onClick={()=>setView({left:0,width:1})}>完整时段</button>}
       </div>
     </div>
     {multi && <div className="laneLabels">
@@ -142,7 +150,7 @@ export function Timeline({lanes,roster,axis,time,move,range}:Props){
       <button onClick={()=>{range(axis.time(selection[0]),axis.time(selection[1]));select(undefined)}}>回放选段</button>
       <button onClick={()=>select(undefined)}>取消</button></div>
       : <small className="timeTicks"><span>{tick(0)}</span><span>{hover || (tick(.5)+" · 滚轮缩放 / 拖动选段")}</span><span>{tick(1)}</span></small>}
-    <input aria-label="播放时间" aria-valuetext={instant(time)} type="range" min={0} max={duration} step={1} value={pos}
+    <RangeInput aria-label="播放时间" aria-valuetext={instant(time)} min={0} max={duration} step={1} value={pos}
       onChange={e=>move(axis.time(+e.target.value))} disabled={duration<=1}/>
   </div>;
 }
