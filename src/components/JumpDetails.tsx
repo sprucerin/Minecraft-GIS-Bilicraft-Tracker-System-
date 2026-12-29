@@ -52,6 +52,7 @@ export function JumpDetails({selection,engine,paths,close,action,explain}:JumpPr
   const items=selection.items;
   const item=items[index]??items[0],{a,b,kind,name}=item;
   const color=jumpColors[kind];
+  const route=b.jump?.route??b.analysis?.route;
   useLayoutEffect(()=>{show(0)},[selection]);
   useLayoutEffect(()=>{
     const original=paths.layers.map(layer=>layer.getOpacity());
@@ -81,6 +82,7 @@ export function JumpDetails({selection,engine,paths,close,action,explain}:JumpPr
       <div className="row between"><strong>{name} · {a.world}</strong>
         {action?.(item)}
       </div>
+      {route && <strong className="jumpRoute" style={{color}}>{route}</strong>}
       <div className="jumpFacts"><span>位移<b>{fmt(meters)} 米</b></span><span>耗时<b>{seconds} 秒</b></span>
         <span>速度<b>{seconds>0?fmt(meters/seconds)+" 米/秒":"—"}</b></span></div>
       {explain ? explain(item,color) : b.jump && typeof item.rule!=="number" &&

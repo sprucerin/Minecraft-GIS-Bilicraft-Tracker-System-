@@ -27,7 +27,7 @@ export function TrainingPanel({state,app,report,refresh,fail,evaluate,inspect,qu
   const {job,runs,active}=state;
   const run=runs.find(r=>r.id===id)??runs[0];
   const training=useTravelFilter(report?"":app.status.mapId+":"+app.status.serverStartTime,
-    app.settings.teleportZones,!report && !!app.settings.railwayUrl,undefined,runs[0]?profileValues(runs[0].profile):app.travel.values);
+    app.settings.teleportZones,undefined,runs[0]?profileValues(runs[0].profile):app.travel.values);
   const {move,jump}=state.development;
   const valid=move+jump;
   const ready=valid>=20 && jump>=4 && move>=4 && state.available;

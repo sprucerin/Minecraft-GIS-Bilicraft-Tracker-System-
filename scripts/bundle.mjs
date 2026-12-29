@@ -3,7 +3,7 @@ import {readFileSync, readdirSync, writeFileSync} from "node:fs";
 import {join} from "node:path";
 
 const result = await build({
-  entryPoints: { server: "server.ts", deploy: "server/deploy.ts" },
+  entryPoints: { server: "server.ts", deploy: "server/deploy.ts", "statistics-worker": "server/statisticsWorker.ts" },
   bundle: true,
   format: "cjs",
   platform: "node",
@@ -17,7 +17,7 @@ const result = await build({
 });
 
 // Include licenses for the packages present in the backend bundle and UI.
-const packages = new Set(["react","react-dom","scheduler","lucide-react","vite","ol","mediabunny","rbush","quickselect"].map(name=>"node_modules/"+name));
+const packages = new Set(["react","react-dom","scheduler","lucide-react","vite","ol","mediabunny","rbush","quickselect","d3-force","d3-dispatch","d3-quadtree","d3-timer"].map(name=>"node_modules/"+name));
 for (const path of Object.keys(result.metafile.inputs)) {
   const match=path.replaceAll("\\","/").match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//);
   if (match) packages.add(match[1]);

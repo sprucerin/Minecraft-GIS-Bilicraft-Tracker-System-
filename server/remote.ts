@@ -3,30 +3,108 @@ import { normalizeUUID } from "../src/shared.ts";
 import { cleanDynmapLabel } from "../src/labels.ts";
 import { object } from "./validation.ts";
 import type { MapMarkerItem } from "../src/types.ts";
-const cache = new Map<string, { time: number; value: unknown; etag?: string }>();
-const requests = new Map<string, Promise<unknown>>();
+import {type MapStorage,conditional,validators} from "./mapStorage.ts";
+import {classify,httpFailure,retryDelay,SourceMetrics,type ProviderName} from "./sourceMetrics.ts";
 
-export async function json(url: string, ttl = 300000, timeout = 20000) {
-  const hit = cache.get(url);
-  if (hit && Date.now() - hit.time < ttl) return hit.value;
-  const active = requests.get(url);
-  if (active) return active;
-  const job = fetch(url, { signal: AbortSignal.timeout(timeout), redirect: "error",
-    headers: hit?.etag ? { "If-None-Match": hit.etag } : undefined
-  }).then(async response => {
-    if (response.status === 304 && hit) {
-      hit.time = Date.now();
+type CachedJSON={expires:number;value:unknown;etag?:string;modified?:string;geoVersion?:string};
+export class Remote {
+  private cache=new Map<string,CachedJSON>();
+  private requests=new Map<string,Promise<unknown>>();
+  private retry=new Map<string,number>();
+  private geo?:{url:string;version:string;until:number};
+  // Only the GeoJSON is covered by geoVersion. Expire this hint if /meta
+  // goes away so the normal conditional TTL refresh still works.
+  railVersion(root:string,version:string){
+    this.geo={url:root+"geojson",version,until:Date.now()+150000};
+  }
+  hasRailVersion(root:string,version:string){
+    return this.cache.get(root+"geojson")?.geoVersion===version;
+  }
+  private disk?:MapStorage;
+  readonly metrics:SourceMetrics;
+  private stop=new AbortController();
+  constructor(disk?:MapStorage,metrics=new SourceMetrics()){this.disk=disk;this.metrics=metrics}
+  close(){this.stop.abort()}
+  get signal(){return this.stop.signal}
+  private remember(url:string,item:CachedJSON){
+    this.cache.delete(url);
+    if(this.cache.size>=64)this.cache.delete(this.cache.keys().next().value!);
+    this.cache.set(url,item);
+  }
+  async json(url:string,ttl=300000,timeout=20000,source?:ProviderName,validate?:(v:unknown)=>void){
+    this.signal.throwIfAborted();
+    let hit=this.cache.get(url);
+    if(!hit && source){
+      const disk=this.disk?.read(url);
+      if(disk?.mime==="application/json"){
+        try{
+          const value:unknown=JSON.parse(disk.bytes.toString());
+          validate?.(value);
+          hit={value,etag:disk.etag,modified:disk.modified,expires:disk.expires};
+          this.remember(url,hit);
+        }catch{/* Ignore unusable cache entries. */}
+      }
+    }
+    const now=Date.now();
+    const version=this.geo?.url===url && this.geo.until>now?this.geo.version:undefined;
+    const current=version?hit?.geoVersion===version:!!hit && hit.expires>now;
+    if(source)this.metrics.cache(source,!!hit,!!hit && !current);
+    if(hit && ttl && current)return hit.value;
+    if(hit && ttl && source==="dynmap" && this.metrics.pollUnhealthy)return hit.value;
+    const active=this.requests.get(url);
+    if(active)return hit && ttl && !version?hit.value:active;
+    if((this.retry.get(url)??0)>now){
+      if(hit)return hit.value;
+      if(source)this.metrics.throttle(source);
+      throw Error("数据源暂缓访问");
+    }
+    if(this.requests.size>=24){
+      if(hit)return hit.value;
+      throw Error("等待数据源响应");
+    }
+    const start=performance.now();
+    const job=fetch(url,{signal:AbortSignal.any([this.signal,AbortSignal.timeout(timeout)]),
+      redirect:"error",headers:conditional(hit)}).then(async r=>{
+        const expires=Date.now()+(ttl||300000);
+        const geoVersion=r.headers.get("x-geo-version")||version;
+        if(r.status===304 && hit){
+          hit.geoVersion=geoVersion;
+          hit.expires=expires;
+          if(source)this.disk?.write(url,{...hit,bytes:Buffer.from(JSON.stringify(hit.value)),mime:"application/json"});
+          return hit.value;
+        }
+        if(!r.ok){
+          await r.body?.cancel();
+          throw Object.assign(httpFailure(r.status),{retryMs:retryDelay(r)});
+        }
+        const bytes=Buffer.from(await r.arrayBuffer());
+        const value:unknown=JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/,""));
+        validate?.(value);
+        const item={value,expires,geoVersion,...validators(r)};
+        this.remember(url,item);
+        if(source)this.disk?.write(url,{...item,bytes,mime:"application/json"});
+        return value;
+      }).then(value=>{
+        if(source)this.metrics.record(source,start);
+        this.retry.delete(url);
+        return value;
+      }).catch(e=>{
+        if(source)this.metrics.record(source,start,classify(e),e.statusCode);
+        if(this.retry.size>=128)this.retry.delete(this.retry.keys().next().value!);
+        this.retry.set(url,Date.now()+Math.max(60000,e.retryMs??0));
+        if(hit)return hit.value;
+        throw e;
+      }).finally(()=>this.requests.delete(url));
+    this.requests.set(url,job);
+    if(hit && ttl && !version){
+      void job.catch(()=>{});
       return hit.value;
     }
-    if (!response.ok) throw Error("外部数据源返回 HTTP " + response.status);
-    const value: unknown = await response.json();
-    if (cache.size >= 64) cache.delete(cache.keys().next().value!);
-    cache.set(url, { time: Date.now(), value, etag: response.headers.get("etag") ?? undefined });
-    return value;
-  }).finally(() => requests.delete(url));
-  requests.set(url, job);
-  return job;
+    return job;
+  }
 }
+const remote=new Remote();
+export const json=remote.json.bind(remote);
 
 // Dynmap publishes the actual world border independently of map zoom and tile origin.
 export function worldBorder(world: string, areas: unknown) {
@@ -40,8 +118,8 @@ export function worldBorder(world: string, areas: unknown) {
   if (maxX>minX && maxZ>minZ) return {minX,maxX,minZ,maxZ};
 }
 
-export async function landmarks(world: string, site: string, refresh = false) {
-  const data = object(await json(dynRoot(site) + "tiles/_markers_/marker_" + encodeURIComponent(world) + ".json", refresh ? 0 : 300000));
+export async function landmarks(world: string, site: string, refresh = false, client=remote) {
+  const data = object(await client.json(dynRoot(site) + "tiles/_markers_/marker_" + encodeURIComponent(world) + ".json", refresh ? 0 : 900000,10000,"dynmap",v=>{object(object(v).sets)}));
   const markers: MapMarkerItem[] = [];
   const bounds = worldBorder(world, (object(data.sets).markers as {areas?:unknown}|undefined)?.areas);
   for (const [key, raw] of Object.entries(object(data.sets))) {
@@ -77,9 +155,12 @@ export function logoData(value: unknown) {
 }
 
 export const railwayKinds = ["geojson", "config", "lines", "systems", "stations"] as const;
-export function railway(path: typeof railwayKinds[number], site: string, refresh = false) {
+export function railway(path: typeof railwayKinds[number], site: string, refresh = false, client=remote) {
   if (!railwayKinds.includes(path)) throw Error("未知图层");
-  return json(railRoot(site) + path, refresh ? 0 : 300000, path === "geojson" ? 45000 : 10000);
+  return client.json(railRoot(site)+path,refresh?0:900000,path==="geojson"?45000:10000,"railway",v=>{
+    if(path==="geojson" && !Array.isArray(object(v).features))throw Error("铁路线数据无效");
+    if(path==="config")object(v);
+  });
 }
 
 export async function officialUUID(name: string) {

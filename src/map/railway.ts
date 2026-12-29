@@ -91,10 +91,22 @@ export function stationBounds(data:Railway,name:string) {
   return extent;
 }
 
+// All connecting tracks share one ID, including those at unrelated stations.
+// Keep their geometry for drawing and rail matching, never as a selectable service.
+export function isServiceLine(line:Line|undefined):line is Line {
+  return !!line && line.id!=="contact" && line.system!=="contact";
+}
+
+export function railFocus(data:Railway,focus?:RailTarget) {
+  return focus && "line" in focus && !isServiceLine(data.lines.get(focus.line)) ? undefined : focus;
+}
+
 export function selectedLines(data:Railway,focus?:RailTarget) {
+  focus=railFocus(data,focus);
   if(!focus) return new Set<string>();
   if("line" in focus) return new Set([focus.line]);
-  return new Set(data.stations.filter(s=>s.name===focus.station).flatMap(s=>s.lines));
+  const ids=data.stations.filter(s=>s.name===focus.station).flatMap(s=>s.lines);
+  return new Set(ids.filter(id=>isServiceLine(data.lines.get(id))));
 }
 
 const lineOrder = new Intl.Collator("zh-CN",{numeric:true,sensitivity:"base"});
@@ -104,15 +116,16 @@ export function serviceList(data:Railway,station?:string,system="") {
   const systems = new Set<string>();
   for (const id of ids) {
     const line = data.lines.get(id);
-    if (!line || id==="contact" || (system && line.system!==system)) continue;
+    if (!isServiceLine(line) || (system && line.system!==system)) continue;
     lines.push(line);
-    if (line.system && line.system!=="contact") systems.add(line.system);
+    if (line.system) systems.add(line.system);
   }
   if (station) lines.sort((a,b)=>lineOrder.compare(a.name,b.name) || lineOrder.compare(a.id,b.id));
   return {lines,systemCount:systems.size};
 }
 
 export function clusterStations(data:Railway,resolution:number,focus?:RailTarget,system="") {
+  focus=railFocus(data,focus);
   const threshold=resolution*data.style.stationMergePixelDistance;
   const groups=new Map<string, {name:string;alias:string;coord:Coordinate;count:number;selected:boolean}[]>();
   for (const s of data.stations) {

@@ -51,10 +51,14 @@ export function SettingsView({
     [saving, busy] = useState(false);
   const [name, change] = useState(""),
     [poster, show] = useState<PlayerStats[] | null>(null);
+  const [base,begin]=useState({settings,generation:status.generation,revision:status.settingsRevision});
   const saved = JSON.stringify(settings);
   useEffect(() => {
-    if (!dirty) set(settings);
-  }, [saved, dirty]);
+    if (!dirty){
+      set(settings);
+      begin({settings,generation:status.generation,revision:status.settingsRevision});
+    }
+  }, [saved, dirty,status.generation,status.settingsRevision]);
   useEffect(() => {
     set(settings);
     mark(false);
@@ -81,11 +85,20 @@ export function SettingsView({
   }
   function save(e: React.FormEvent) {
     e.preventDefault();
-    if (draft.maxHistoryPointsPerPlayer < settings.maxHistoryPointsPerPlayer && players.some(p => p.pointsCount > draft.maxHistoryPointsPerPlayer) && !confirm("降低上限会移除超过限制的旧坐标。将先备份，生涯统计不受影响。继续吗？")) return;
+    const keys=(Object.keys(draft) as (keyof MonitorSettings)[]).filter(k=>draft[k]!==base.settings[k]);
+    const changes=(source:MonitorSettings)=>Object.fromEntries(keys.map(k=>[k,source[k]]));
+    if (keys.includes("maxHistoryPointsPerPlayer") && draft.maxHistoryPointsPerPlayer < settings.maxHistoryPointsPerPlayer && players.some(p => p.pointsCount > draft.maxHistoryPointsPerPlayer) && !confirm("降低上限会移除超过限制的旧坐标。将先备份，生涯统计不受影响。继续吗？")) return;
     void action(async () => {
+      if(keys.includes("autoBackupSlots") && draft.autoBackupSlots<settings.autoBackupSlots){
+        const {count}=await api<{count:number}>("backups/automatic-count");
+        const excess=Math.max(0,count-draft.autoBackupSlots);
+        if(!confirm("将保留 "+draft.autoBackupSlots+" 份自动备份，按当前文件数会清理 "+excess+" 份旧备份。继续吗？"))return "已取消保存";
+      }
       const result = await post<{
         settings: MonitorSettings;
-      }>("settings", draft);
+      }>("settings", {...changes(draft),base:{
+        generation:base.generation,revision:base.revision,values:changes(base.settings)
+      }});
       set(result.settings);
       mark(false);
       return "设置已保存";
@@ -149,6 +162,11 @@ export function SettingsView({
             autoTrack
           })} />
         <small>需要 Dynmap 网址。服务运行期间，关闭浏览器仍会继续采集。</small>
+        <small>填写铁路系统网址后，后台采集会自动根据列车乘客名单记录铁路行程。</small>
+        {status.railMonitor && settings.autoTrack && <small>{status.railMonitor.pluginOnline===false?"铁路插件离线，正在等待恢复":
+          status.railMonitor.failed?"列车数据暂不可用，正在重试":
+          !status.railMonitor.at?"等待列车快照":(status.railMonitor.mode==="ws"?"实时推送":"HTTP 轮询")+" · "+status.railMonitor.trains+" 列车 · "+status.railMonitor.riders+" 人乘车 · "+
+          (status.railMonitor.geometry?"已载入线网":"等待线网")+" · "+new Date(status.railMonitor.at).toLocaleTimeString()}</small>}
         {!!status.errorMessage && <p className="warning">{status.errorMessage}</p>}
         <div className="fields">{input("pollIntervalSec", "采样间隔（秒）", 1, 60)}{input("maxHistoryPointsPerPlayer", "每位玩家轨迹点上限", 100, 10000000)}</div>
         <div className="rule" /><h2><SlidersHorizontal />移动与挂机判定</h2>
@@ -163,6 +181,7 @@ export function SettingsView({
             {input("autoBackupSlots", "自动备份保留份数", 1, 1000)}</div>
           <small>写入 <code>data/backups/auto/</code>，超出保留份数时删除最旧的自动备份。调低保留份数并保存会立即清理超额文件。其他备份均保留。</small>
         </>}
+        {status.backupWarning && <p role="alert" className="warning">{status.backupWarning}</p>}
         <dl className="backupTimes">
           <dt>上次备份</dt><dd>{status.lastAutoBackupTime ? date(status.lastAutoBackupTime) : "暂无"}</dd>
           <dt>下次备份</dt><dd>{status.nextAutoBackupTime ? players.length ? date(status.nextAutoBackupTime) : "等待数据" : "已关闭"}</dd>

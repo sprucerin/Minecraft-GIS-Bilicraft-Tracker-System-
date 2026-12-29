@@ -11,7 +11,6 @@ import {setTracks,paintTracks,setStations} from "./railLayers";
 import {gridFeatures,markerFeatures,radarFeatures,replace,vectorLayers,visibility} from "./vectors";
 import {readSources,readVector} from "../utils/capture";
 import {atTime} from "../utils/replay";
-import {overlap} from "./overlap";
 import {videoPanel} from "./videoPanel";
 import {panelWidth} from "../utils/videoPlan";
 import {videoExtent} from "../utils/videoPlan";
@@ -88,9 +87,7 @@ async function prepareWorld(job:VideoJob,world:string,width:number,height:number
     else ctx.drawImage(image,0,0);
   }
   let previous=0;
-  const score=(i:number,time:number)=>rail && layers.overlap && replay
-    ? overlap(rail,tracks[i].rows,time,replay.style.speed,replay.style.smooth) : undefined;
-  return {world,score,async draw(ctx:Ctx,time:number,heat?:CanvasImageSource){
+  return {world,async draw(ctx:Ctx,time:number,heat?:CanvasImageSource){
     const cursors=replay?tracks.map(t=>atTime(t.rows,time,replay.style.speed,replay.style.smooth)):[];
     const follow=!full && replay && followCamera(cursors,replay.follow,[camera.width,camera.height],zoom);
     const moved=!previous || (follow && (follow.resolution!==zoom ||
@@ -165,6 +162,6 @@ export function videoScene(ctx:Ctx,job:VideoJob,signal:AbortSignal) {
       scene=await prepareWorld(job,world,mapWidth,height,signal);
     }
     await scene.draw(ctx,time);
-    panel.replay(job,world,time,cursors,progress,scene.score);
+    panel.replay(job,world,time,cursors,progress);
   },dispose(){scene?.dispose()}};
 }

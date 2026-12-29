@@ -1,17 +1,23 @@
 import {useEffect,useMemo,useRef,useState} from "react";
-import {ChevronsLeft,ChevronsRight,ZoomIn,ZoomOut} from "lucide-react";
+import {ChevronsLeft,ChevronsRight,Gauge,Mountain,ZoomIn,ZoomOut} from "lucide-react";
 import {clock,date,instant} from "../utils/api";
 import {RangeInput} from "./RangeInput";
-import {lastWhere,eventLabels,type EventKind,type ReplayPlayer,type Span} from "../utils/replay";
+import {lastWhere,eventLabels,type EventKind,type RecordSet,type ReplayPlayer,type Span} from "../utils/replay";
 import type {playbackAxis} from "../utils/track";
+import type {TravelRule} from "../travel";
+import {ReplayProfile,type ProfileLayers} from "./ReplayProfile";
 
 type Props={
   lanes:Span[][]; roster:ReplayPlayer[]; axis:ReturnType<typeof playbackAxis>; time:number;
+  records:RecordSet[];rule:TravelRule;profiles:ProfileLayers;setProfiles:(layers:ProfileLayers)=>void;
   move:(time:number,world?:string)=>void; range:(from:number,to:number)=>void;
 };
-const colors:Record<EventKind,string>={move:"#55cfac",idle:"#efb15e",off:"#344456",jump:"#ff575e",world:"#c291ff",unknown:"#566579"};
-export function Timeline({lanes,roster,axis,time,move,range}:Props){
+const colors:Record<EventKind,string>={move:"#55cfac",ride:"#52b8ff",idle:"#efb15e",off:"#344456",jump:"#ff575e",world:"#c291ff",unknown:"#566579"};
+export function Timeline({lanes,roster,axis,time,move,range,records,rule,profiles,setProfiles}:Props){
   const multi=roster.length>1;
+  const [player,setPlayer]=useState("");
+  const profile=records.find(r=>r.name===player)??records.find(r=>r.trajectory.length);
+  const expanded=profiles.speed || profiles.altitude;
   const canvas=useRef<HTMLCanvasElement>(null);
   const [{left,width},setView]=useState({left:0,width:1});
   const [selection,select]=useState<number[]>();
@@ -63,7 +69,7 @@ export function Timeline({lanes,roster,axis,time,move,range}:Props){
         ctx.fillRect(0,y,w,row-2);
         for(const e of lane){
           const a=x(e.start), b=x(e.end);
-          if(a>w || b<0)continue;
+          if(a>w || b<0 || (a===b && e.end>e.start))continue;
           ctx.fillStyle=colors[e.kind];
           if(e.kind==="jump"||e.kind==="world") {
             ctx.fillRect(a-1.6,y,3.2,row-1);
@@ -114,6 +120,11 @@ export function Timeline({lanes,roster,axis,time,move,range}:Props){
     <div className="row between timeLegend">
       <div>{Object.entries(eventLabels).map(([k,label])=><small key={k}><i style={{background:colors[k as EventKind]}}/>{label}</small>)}</div>
       <div>
+        {multi && expanded && <select aria-label="曲线玩家" value={profile?.name} onChange={e=>setPlayer(e.target.value)}>
+          {records.map(r=><option key={r.name} disabled={!r.trajectory.length}>{r.name}</option>)}
+        </select>}
+        <button className="speedGraph" aria-pressed={profiles.speed} onClick={()=>setProfiles({...profiles,speed:!profiles.speed})}><Gauge/>速度图</button>
+        <button className="altitudeGraph" aria-pressed={profiles.altitude} onClick={()=>setProfiles({...profiles,altitude:!profiles.altitude})}><Mountain/>海拔图</button>
         <button title="上一次传送" disabled={!prev} onClick={()=>prev&&move(prev.start,prev.world)}><ChevronsLeft/></button>
         <button title="下一次传送" disabled={!next} onClick={()=>next&&move(next.start,next.world)}><ChevronsRight/></button>
         <button title="缩小时间轴" disabled={width>=1} onClick={()=>zoom(2)}><ZoomOut/></button>
@@ -121,6 +132,7 @@ export function Timeline({lanes,roster,axis,time,move,range}:Props){
         {width<1 && <button onClick={()=>setView({left:0,width:1})}>完整时段</button>}
       </div>
     </div>
+    {expanded && profile && <ReplayProfile record={profile} rule={rule} axis={axis} start={start} span={span} layers={profiles} pos={pos} move={move}/>}
     {multi && <div className="laneLabels">
       {roster.map(({name,tint})=><span key={name} title={name} style={{color:tint}}>{name}</span>)}
     </div>}
@@ -129,7 +141,8 @@ export function Timeline({lanes,roster,axis,time,move,range}:Props){
         onPointerDown={e=>{if(e.button!==0)return;e.currentTarget.setPointerCapture(e.pointerId);drag.current=point(e);select(undefined)}}
         onPointerMove={e=>{
           const p=point(e),event=hit(p.lane,p.offset);
-          inspect(roster[p.lane].name+" · "+instant(event && (event.kind==="world"||event.kind==="jump")?event.start:axis.time(p.offset))+" · "+eventLabels[event?.kind??"off"]+(event?.world?" · "+event.world:""));
+          inspect(roster[p.lane].name+" · "+instant(event && (event.kind==="world"||event.kind==="jump")?event.start:axis.time(p.offset))+
+            " · "+eventLabels[event?.kind??"off"]+(event?.world?" · "+event.world:"")+(event?.route?" · "+event.route:""));
           if(drag.current)select([drag.current.offset,p.offset].sort((a,b)=>a-b));
         }}
         onPointerCancel={()=>{drag.current=null;select(undefined)}}

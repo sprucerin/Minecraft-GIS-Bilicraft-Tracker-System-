@@ -8,10 +8,11 @@ import {setTimeout as delay} from "node:timers/promises";
 import {createApp} from "../server/app.ts";
 import {available} from "../server/learning/worker.ts";
 import {validateArchive} from "../server/learning/storage.ts";
-import {explain,treeScore} from "../server/learning/predict.ts";
+import {currentImportance,explain,modelTrees,treeScore} from "../server/learning/predict.ts";
+import {featureKeys,type TrainingRun} from "../src/learning.ts";
 import type {Features,LabStatus,Sample,Tree} from "../src/learning.ts";
 import {metrics} from "../src/utils/track.ts";
-import {sensitivityThreshold,type JumpEndpoints} from "../src/travel.ts";
+import {type JumpEndpoints} from "../src/travel.ts";
 import type {Point} from "../src/shared.ts";
 import {accuracyInterval,bothClasses,guidance,stability} from "../src/utils/learningReport.ts";
 import type {Report} from "../src/learning.ts";
@@ -26,6 +27,20 @@ test("perfect tiny samples carry uncertainty and a one-class test is unscorable"
   assert.equal(bothClasses({...report,tp:9,tn:0}),false);
   assert.equal(accuracyInterval({...report,count:0}),undefined);
   assert.deepEqual(stability([.5,1]),{mean:.75,sd:.25});
+});
+
+test("legacy indices keep their meaning and retired tree features have no contribution",()=>{
+  const run={importance:Array.from({length:39},(_,i)=>i),trees:[[26,0,.5,-2,[30,10,.5,2,4]],[37,0,.5,1,-1]]} as TrainingRun;
+  const values=currentImportance(run.importance);
+  assert.equal(values.length,featureKeys.length);
+  assert.equal(values[featureKeys.indexOf("speed")],30);
+  assert.equal(values[featureKeys.indexOf("continuous")],38);
+  const trees=modelTrees(run),f={speed:0} as Features;
+  assert.equal(treeScore(trees,f),50);
+  const result=explain(trees,f);
+  assert.deepEqual(result.contributions.map(x=>x[0]),["speed"]);
+  assert.equal(result.bias+result.contributions[0][1],0);
+  assert.equal(run.importance.length,39);
 });
 
 test("tree contributions sum to the local log odds with repeated splits",()=>{
@@ -216,11 +231,11 @@ test("local training, comparison, explicit deployment, replay/statistics agreeme
     assert.notEqual(status.viewRevision,version);
     version=status.viewRevision;
     assert.ok(!JSON.stringify(status).includes(id));
-    assert.equal(sensitivityThreshold(status.defaultSensitivity),active.threshold);
+    assert.equal(status.jumpThreshold,active.threshold);
     const shared=await view("players/Test1");
     assert.ok(shared.trajectory.every((p:Point)=>!p.analysis));
     assert.deepEqual(shared.trajectory.map((p:Point)=>p.jump),
-      records.trajectory.map(({analysis:d}:Point)=>d && {kind:d.kind,score:d.score}));
+      records.trajectory.map(({analysis:d}:Point)=>d && d.score>=active.threshold?{kind:d.kind,score:d.score,...(d.route?{route:d.route}:{})}:undefined));
     assert.deepEqual(shared.trajectory.map((p:Point)=>!!p.isTeleport),
       records.trajectory.map((p:Point)=>!!p.analysis && p.analysis.score>=active.threshold));
     assert.deepEqual(shared.sessions,records.sessions);

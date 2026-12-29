@@ -8,7 +8,7 @@ type Update={cursor:string;revision:number;partial:boolean;distances:[string,num
 
 export function useReplayRanking(app:ViewState,active:boolean){
   const visible=usePageVisible();
-  const {query,loading}=app.travel;
+  const {query}=app.travel;
   const scope=JSON.stringify([app.status.generation,app.status.snapshotId,query,
     "viewRevision" in app?app.viewRevision:app.status.settingsRevision]);
   const [ranking,set]=useState<Ranking>();
@@ -16,7 +16,7 @@ export function useReplayRanking(app:ViewState,active:boolean){
   const latest=useRef(app.status.playersRevision);
   useEffect(()=>{latest.current=app.status.playersRevision},[app.status.playersRevision]);
   useEffect(()=>{
-    if(!active || !visible || loading)return;
+    if(!active || !visible)return;
     const controller=new AbortController(),{signal}=controller;
     let previous=saved.current?.scope===scope?saved.current:undefined;
     let first=true;
@@ -41,7 +41,7 @@ export function useReplayRanking(app:ViewState,active:boolean){
     }
     timer=window.setTimeout(read,150);
     return ()=>{controller.abort();clearTimeout(timer)};
-  },[active,visible,loading,scope,query,app.manual]);
+  },[active,visible,scope,query,app.manual]);
   return useMemo(()=>ranking?.scope===scope?app.players.map(p=>({
     ...p,totalDistanceTraveled:ranking.distances.get(p.name)??p.totalDistanceTraveled
   })):app.players,[ranking,scope,app.players]);

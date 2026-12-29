@@ -42,7 +42,7 @@ export async function heatFeed(file:string,s:Store,q:Request["query"],signal:Abo
     // when server time catches up. No rescan is needed when the clock advances.
     const plan=delta?"INDEXED BY changed":period==="all"?"NOT INDEXED":"INDEXED BY map_time";
     const where=delta?"ver>?":"endTime>=? AND timestamp<=? AND endTime-timestamp<?";
-    const stmt=db.prepare("SELECT id,x,z,name,timestamp,endTime FROM points "+plan+" WHERE world=? AND "+where);
+    const stmt=db.prepare("SELECT id,x,z,name,timestamp,endTime FROM points "+plan+" WHERE world=? AND id NOT IN (SELECT pointId FROM clipped_idle) AND "+where);
     stmt.setReturnArrays(true);
     const args=delta?[since]:[from,rolling?Number.MAX_SAFE_INTEGER:to,AFK_MS];
     let count=0;

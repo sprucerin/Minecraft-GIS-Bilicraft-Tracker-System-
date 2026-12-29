@@ -8,7 +8,7 @@ import {Stroke,Style,Fill} from "ol/style.js";
 import type Map from "ol/Map.js";
 import {unByKey} from "ol/Observable.js";
 import {getCenter} from "ol/extent.js";
-import type {RailTarget} from "./railway.ts";
+import {isServiceLine,type RailTarget} from "./railway.ts";
 import {fromMap,type XY} from "./coordinates.ts";
 import type {Vectors} from "./vectors.ts";
 import type {PlayerStats} from "../types.ts";
@@ -25,7 +25,7 @@ export function places(world:string, players:PlayerStats[], vectors?:Vectors) {
     seen.add(s.name);
     result.push({world,name:s.name,alias:s.alias,kind:"车站",target:{station:s.name},...fromMap(s.coord)});
   }
-  for(const r of vectors?.rail?.lines.values()??[]) if(r.id!=="contact") {
+  for(const r of vectors?.rail?.lines.values()??[]) if(isServiceLine(r)) {
     result.push({world,name:r.name,alias:r.id,kind:"线路",target:{line:r.id},...fromMap(getCenter(r.bounds))});
   }
   return result;

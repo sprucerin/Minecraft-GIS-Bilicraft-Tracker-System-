@@ -1,6 +1,7 @@
 import {breakReason,type TravelRule} from "./travel.ts";
 import type { HeatmapFilterOptions, MonitorSettings, PlayerStats, PlayerTrajectoryPoint } from "./types.ts";
 import { defaultExportLimit } from "./mapSource.ts";
+export const importLimitBytes = 512 * 1024 * 1024;
 export const AFK_MS = 60_000;
 export const defaults: MonitorSettings = {
   autoTrack: false,

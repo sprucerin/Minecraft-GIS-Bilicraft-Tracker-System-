@@ -4,50 +4,19 @@ import { getArea, getIntersection, type Extent } from "ol/extent.js";
 import { minecraft, slice, toExtent, type Bounds } from "./coordinates.ts";
 import { replacements, supportsExportLimit, tilePlan, type TileQuality } from "./tileGrid.ts";
 import { renderOnce } from "./raster.ts";
+import { fetchTile, TileOffline, TilePause } from "./tileLoader.ts";
 import type { MapSource } from "../mapSource.ts";
 
 type Plan = ReturnType<typeof tilePlan>;
 type Ctx = CanvasRenderingContext2D;
 
-export class TilePause extends Error {}
-export class TileOffline extends Error {}
-export class TileMissing extends Error {}
-
-// Both offline downloads and one-off exports reject invalid or oversized cells.
-// The caller either takes ownership of the bitmap or closes it immediately.
-export async function fetchTile(url: string, signal: AbortSignal, cache?: Map<string, Blob>) {
-  const abort = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
-  let blob = cache?.get(url);
-  if (!blob) {
-    const response = await fetch(url, { signal: abort });
-    if (response.status === 204 || response.status === 404) throw new TileMissing("缺少瓦片");
-    if (response.status === 409) throw new TilePause("地图配置已更新，请重试");
-    if ([429,503].includes(response.status)) throw new TilePause("地图服务繁忙，请稍后继续");
-    if (response.status === 502) throw new TileOffline("地图服务无法连接，请稍后继续");
-    if (!response.ok) throw Error("瓦片不可用");
-    blob = await response.blob();
-    if (cache && blob.size <= 128 * 1024) {
-      if (cache.size >= 128) cache.delete(cache.keys().next().value!);
-      cache.set(url,blob);
-    }
-  }
-  const bitmap = await createImageBitmap(blob);
-  if (bitmap.width === 1 && bitmap.height === 1) {
-    bitmap.close();
-    throw new TileMissing("空白占位图");
-  }
-  if (abort.aborted || !bitmap.width || bitmap.width > 2048 || bitmap.height !== bitmap.width) {
-    bitmap.close();
-    throw Error("无效瓦片");
-  }
-  return { blob, bitmap };
-}
+type PassPlan = Plan & { pausedUntil?: number; canPatch?: boolean };
 
 // Only fetch cells intersecting this print section, including at the edges of
 // a box where the offscreen view can be rounded outwards by part of a pixel.
-async function pass(ctx: Ctx, plan: Plan, b: Bounds, signal: AbortSignal,
+async function pass(ctx: Ctx, plan: PassPlan, b: Bounds, signal: AbortSignal,
   report: () => void, dest: [number, number, number, number], cache: Map<string,Blob>, gaps?: Extent[]) {
-  const { grid, url, spec } = plan;
+  const { grid, request, spec } = plan;
   const wanted = gaps && replacements(grid, gaps);
   const extent = toExtent(b);
   const missing: Extent[] = [];
@@ -62,14 +31,20 @@ async function pass(ctx: Ctx, plan: Plan, b: Bounds, signal: AbortSignal,
       const overlap = getIntersection(grid.getTileCoordExtent([z,x,y]),extent);
       if (!getArea(overlap)) return blank;
       const abort = AbortSignal.any([signal, controller.signal, options.signal]);
-      const address = url(x,y);
-      const reused = cache.has(address);
+      const address = request(x,y);
+      const reused = cache.has(address.url);
       try {
+        if (!reused && (plan.pausedUntil ?? 0) > Date.now()) {
+          missing.push(overlap);
+          return blank;
+        }
         const { bitmap } = await fetchTile(address, abort, cache);
         bitmaps.add(bitmap);
         return bitmap;
       } catch (e) {
-        if (e instanceof TilePause) controller.abort(e);
+        if (plan.canPatch && (e instanceof TilePause || e instanceof TileOffline)) {
+          plan.pausedUntil = Date.now()+10000;
+        } else if (e instanceof TilePause) controller.abort(e);
         missing.push(overlap);
         return blank;
       } finally {
@@ -108,7 +83,7 @@ export async function collectTiles(ctx: Ctx, bounds: Bounds, sources: MapSource[
   const resolution = Math.max((bounds.maxX - bounds.minX) / width, (bounds.maxZ - bounds.minZ) / height);
   const [first, second] = sources.filter(s => quality === "native" || supportsExportLimit(s,quality));
   if (!first) throw Error("没有符合所选分辨率的底图，请检查地图来源或调整普通导出分辨率");
-  const primary = tilePlan(first, extent, resolution, quality);
+  const primary: PassPlan = {...tilePlan(first, extent, resolution, quality),canPatch:!!second};
   const backup = second && tilePlan(second, extent, resolution, quality);
   const cache = new Map<string,Blob>();
   const used = new Set<string>();

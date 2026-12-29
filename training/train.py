@@ -60,9 +60,8 @@ def tuned(f, w):
     back = 40 * motion * w["back"] * f["backFit"] * 2 ** (-f["backT"]/w["halfLife"])
     mechanism = np.sort(np.stack([gate, back, w["zone"] * f["zone"]]), axis=0)
     positive = speed + displacement + spike + turn + np.minimum(44, mechanism[2] + .15*mechanism[1])
-    rail = w["rail"] * f["rail"]
     normal = w["continuous"] * f["continuous"]
-    raw = positive - (np.maximum(rail, normal) + .15 * np.minimum(rail, normal))
+    raw = positive - normal
     return np.floor(np.clip(raw, 0, 100) + .5).astype(int)
 
 
@@ -160,7 +159,7 @@ def main():
     distance, velocity = features["d"], features["v"]
     fast = velocity > profile["speed"]
     difficult = ((fast != y) | (np.abs(velocity-profile["speed"]) <= .2*profile["speed"]) |
-                 (features["linked"] > 0) | (features["gate"] > 0) |
+                 (features["gate"] > 0) |
                  (features["zone"] > 0) | (features["back"] > 0))
     hard = pool[difficult[pool]]
     scores = dict(manual=np.asarray([r["score"] for r in rows]), speed=fast.astype(int)*100,

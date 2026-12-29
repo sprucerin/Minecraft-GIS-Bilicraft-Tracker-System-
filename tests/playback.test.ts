@@ -6,6 +6,7 @@ import { frame, metrics, playbackAxis, teleport, pathPoint, gpx } from "../src/u
 import { colorScale } from "../src/map/trackColors.ts";
 import { playbackLayers, segments } from "../src/map/playback.ts";
 import type { Point } from "../src/shared.ts";
+import {replayProfile} from "../src/utils/replayProfile.ts";
 
 const session = (a:number,b:number) => ({startTime:a,endTime:b,id:String(a),durationSeconds:(b-a)/1000,playerName:"test",world:"A",distance:0});
 const point = (t:number,x:number,z:number,y=0):Point => ({timestamp:t,endTime:t,x,y,z,world:"A",sessionStart:0,repeatCount:0});
@@ -26,6 +27,56 @@ test("slider and animation remove only offline time, retaining short gaps within
   const isolated=playbackAxis(0,400,[session(0,0),session(200,200),session(400,400)],true);
   assert.equal(isolated.time(1),200);
   assert.equal(isolated.time(2),400);
+});
+
+test("offline and idle skips are independent, with the same clock for seeking, playback and export",()=>{
+  const sessions=[session(0,100000),session(140000,180000)];
+  const trajectory=[point(0,0,0),{...point(10000,1,1),endTime:80000},point(100000,2,2),point(140000,3,3),point(180000,4,4)];
+  const record={name:"test",trajectory,sessions};
+  for(const offline of [false,true])for(const idle of [false,true]){
+    const axis=playbackAxis(0,180000,sessions,offline,idle?[record]:undefined);
+    assert.equal(axis.length,180000-(offline?40000:0)-(idle?70000:0));
+    assert.equal(axis.time(15000),idle?85000:15000);
+    assert.equal(axis.snap(30000),idle?80000:30000);
+    assert.equal(axis.snap(120000),offline?140000:120000);
+    assert.equal(axis.time(axis.offset(120000)),offline?140000:120000);
+    assert.equal(axis.online(30000),true);
+    assert.equal(axis.online(120000),false);
+    for(const t of [0,9500,80000,88000,140000,160000,180000])assert.equal(axis.time(axis.offset(t)),t);
+  }
+  const onlyIdle=playbackAxis(20000,60000,sessions,true,[record]);
+  assert.ok(onlyIdle.empty);
+  assert.equal(onlyIdle.time(0),onlyIdle.time(onlyIdle.length));
+  assert.equal(playbackAxis(10000,180000,sessions,true,[record]).time(0),80000);
+  assert.equal(playbackAxis(0,80000,sessions,true,[record]).length,10000);
+});
+
+test("shared playback retains another player's activity and time without a position",()=>{
+  const a={name:"a",sessions:[session(0,120000)],trajectory:[{...point(0,0,0),endTime:120000}]};
+  const b={name:"b",sessions:[session(20000,110000)],trajectory:[point(25000,2,2),{...point(40000,5,5),endTime:100000}]};
+  const axis=playbackAxis(0,120000,[...a.sessions,...b.sessions],false,[a,b]);
+  assert.equal(axis.length,30000);
+  assert.equal(axis.time(0),20000);
+  assert.equal(axis.time(20000),100000);
+  assert.equal(axis.time(axis.length),110000);
+});
+
+test("speed and altitude share the zoomed axis, preserve train speeds and break at jumps and missing fixes",()=>{
+  const rows=[point(0,0,0,-10),point(10000,30,0,30),point(20000,9000,0,10),
+    {...point(30000,9030,0,10),isBreak:true},point(40000,9040,0,10)];
+  const axis=playbackAxis(0,40000,[],false);
+  const graph=replayProfile(rows,50,axis,0,40000);
+  assert.equal(graph.peak,5);
+  assert.deepEqual(graph.segments.map(s=>[s.x0,s.x1,s.join]),[[0,.25,false],[.75,1,false]]);
+  const zoom=replayProfile(rows,50,axis,2500,5000);
+  assert.deepEqual([zoom.low,zoom.high],[0,20]);
+  const train=[0,5000].map((time,i)=>({...point(time,i*50,0,40),
+    ride:{time,x:i*50,z:0,kph:i?36:72,run:1,matched:true}}));
+  assert.equal(replayProfile(train,50,axis,0,5000).peak,20);
+  const sessions=[session(0,90000)];
+  const trajectory=[point(0,0,0),{...point(10000,2,2),endTime:80000},point(90000,7,7)];
+  const skipped=playbackAxis(0,90000,sessions,true,[{name:"test",trajectory,sessions}]);
+  assert.deepEqual(replayProfile(trajectory,50,skipped,0,skipped.length).segments.map(s=>[s.x0,s.x1]),[[0,.5],[.5,1]]);
 });
 
 test("only speed breaks have a red dashed connector, including at a batch boundary", ()=>{

@@ -12,6 +12,8 @@ export type ServerActivity = {
   days: DayActivity[];
   // A step changes at this instant and lasts until the next event.
   timeline: [time: number, players: number][];
+  // Display only. The weekly averages still use the observed timeline above.
+  presence: [time: number, online: number, idle: number][];
 };
 
 export type PersonalActivity = {

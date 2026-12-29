@@ -1,7 +1,7 @@
 import TileGrid from "ol/tilegrid/TileGrid.js";
 import { getArea, getIntersection } from "ol/extent.js";
 import type { Extent } from "ol/extent.js";
-import type { MapSource, ExportResolution } from "../mapSource.ts";
+import { publicRailURL, type MapSource, type ExportResolution } from "../mapSource.ts";
 import { toMap } from "./coordinates.ts";
 import type { TileCoord } from "ol/tilecoord.js";
 
@@ -32,6 +32,14 @@ export function tileURL(spec: MapSource, [z,x,y]: TileCoord) {
   return ["/api/tiles", spec.key, spec.maxDepth - z, x, y].join("/");
 }
 
+// Keep the same proxy/cache key for direct reads and same-origin recovery.
+export function tileRequest(spec: MapSource, coord: TileCoord) {
+  const url = tileURL(spec,coord);
+  if (spec.kind !== "railway" || !spec.direct) return {url};
+  const [z,x,y] = coord;
+  return {url, direct: publicRailURL(spec.direct,spec.maxDepth-z,x,y)};
+}
+
 // The server counts depth from the finest level. OL counts zoom from the coarsest.
 export function tilePlan(spec: MapSource, extent: Extent, resolution: number, quality: TileQuality) {
   const native = quality === "native";
@@ -48,7 +56,8 @@ export function tilePlan(spec: MapSource, extent: Extent, resolution: number, qu
     origin: pyramid.getOrigin(z), tileSize: spec.tileSize, resolutions: [pyramid.getResolution(z)]
   });
   const url = (x: number, y: number) => tileURL(spec,[z,x,y]);
-  return { grid, url, count, spec };
+  const request = (x: number,y: number) => tileRequest(spec,[z,x,y]);
+  return { grid, url, request, count, spec };
 }
 
 export function replacements(grid: TileGrid, gaps: Extent[]) {

@@ -119,7 +119,7 @@ test("both stats endpoints and CSV use one server gate snapshot, never the setti
   const dir=mkdtempSync(join(tmpdir(),"gis-travel-"));
   const app=createApp(dir);
   const dyn=createServer((req,res)=>{
-    const markers=req.url?.includes("Paralon")?{a:gate}:{};
+    const markers=req.url?.includes("Paralon")?{a:{...gate,label:"<b>青港星门</b>"}}:{};
     res.end(JSON.stringify({sets:{stargates:{markers},places:{markers:{b:{x:110,z:-15}}}}}));
   }).listen(0,"127.0.0.1");
   const server=app.app.listen(0,"127.0.0.1");
@@ -139,13 +139,17 @@ test("both stats endpoints and CSV use one server gate snapshot, never the setti
   assert.ok(!("gateRadius" in app.store.cfg));
   for(const row of rows)app.store.poll([{...row,name:"A"}]);
   const catalog=await (await fetch(api+"analysis/gates")).json();
-  assert.deepEqual(catalog.worlds,rule.catalog.worlds);
+  assert.deepEqual(catalog.worlds,{Paralon:[{...gate,name:"青港星门"}],HyperionVoid:[]});
   const q="?teleportSpeed=60&threshold=35&gateRadius=10&gateId="+catalog.id;
   assert.equal((await (await fetch(api+"statistics"+q)).json()).players[0].totalDistanceTraveled,100);
   assert.equal((await (await fetch(api+"statistics/activity"+q+"&player=A")).json()).sessions[0].distance,100);
   assert.equal((await (await fetch(api+"export/leaderboards/csv"+q)).text()).split("\r\n")[1].split(",")[6],"100");
   const replay=await (await fetch(api+"players/A"+q)).json();
   assert.equal(replay.trajectory[1].analysis.kind,"gate");
+  assert.equal(replay.trajectory[1].analysis.route,"青港星门 → X 110 · Z -15");
+  const report=await (await fetch(api+"statistics/teleports"+q)).json();
+  assert.equal(report.recent[0].origin,"青港星门");
+  assert.deepEqual(report.network,{places:[],links:[]});
   assert.equal(replay.sessions[0].distance,100);
   assert.equal((await fetch(api+"statistics"+q+"invalid")).status,400);
   assert.equal((await fetch(api+"statistics?teleportSpeed=60&threshold=29")).status,400);

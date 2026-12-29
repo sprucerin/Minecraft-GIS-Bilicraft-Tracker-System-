@@ -2,9 +2,9 @@ import type {MapSource} from "../mapSource";
 import {api} from "../utils/api";
 import {readSources} from "../utils/capture";
 import {videoSize} from "../utils/videoPlan";
-import {fetchTile,TileMissing} from "./basemap";
+import {fetchTile,TileMissing} from "./tileLoader";
 import type {Bounds} from "./coordinates";
-import {tileURL} from "./tileGrid";
+import {tileRequest} from "./tileGrid";
 import {surface} from "./raster";
 
 // A world border can extend into a strip of unpublished tiles. Check each
@@ -14,9 +14,9 @@ async function visibleBounds(source:MapSource,b:Bounds,signal:AbortSignal){
   const depth=source.nativeDepth??source.maxDepth;
   const span=source.tileSize*2**depth/source.scale;
   const tiles=new Map<string,Promise<ImageData|undefined>>();
-  async function pixels(url:string){
+  async function pixels(request:ReturnType<typeof tileRequest>){
     try{
-      const {bitmap}=await fetchTile(url,signal);
+      const {bitmap}=await fetchTile(request,signal);
       try{
         const ctx=surface(bitmap.width,bitmap.height);
         ctx.drawImage(bitmap,0,0);
@@ -40,9 +40,9 @@ async function visibleBounds(source:MapSource,b:Bounds,signal:AbortSignal){
       const cell=start+direction*n, base=origin+cell*span;
       if(base>=max || base+span<=min)break;
       const x=horizontal?cell:fixed,z=horizontal?fixed:cell;
-      const url=tileURL(source,[source.maxDepth-depth,x,z]);
-      if(!tiles.has(url))tiles.set(url,pixels(url));
-      const image=await tiles.get(url);
+      const request=tileRequest(source,[source.maxDepth-depth,x,z]);
+      if(!tiles.has(request.url))tiles.set(request.url,pixels(request));
+      const image=await tiles.get(request.url);
       if(!image)continue;
       const {data,width}=image;
       const line=Math.floor((cross/span-fixed)*width);
@@ -67,8 +67,16 @@ export async function videoBounds(world:string,signal:AbortSignal){
   ]);
   if(!bounds)throw Error("地图源未提供世界边界，请取消全图范围或检查 Dynmap 标记");
   videoSize(1080,bounds);
-  const primary=sources.find(s=>s.kind==="dynmap")??sources[0];
-  const rect=await visibleBounds(primary,bounds,signal);
-  videoSize(1080,rect);
-  return rect;
+  for (const source of sources) {
+    const stop=new AbortController();
+    try {
+      const rect=await visibleBounds(source,bounds,AbortSignal.any([signal,stop.signal]));
+      videoSize(1080,rect);
+      return rect;
+    } catch (error) {
+      signal.throwIfAborted();
+      if(source===sources.at(-1))throw error;
+    } finally { stop.abort(); }
+  }
+  throw Error("底图配置不可用");
 }

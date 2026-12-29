@@ -13,7 +13,7 @@ const splits={validation:"交叉验证",hard:"困难样本",challenge:"分层盲
 type Split=keyof typeof splits;
 const captions:Record<Split,string>={
   validation:"每条开发样本只验证一次，同一玩家会话始终一起保留或一起训练。",
-  hard:"从交叉验证中单独查看速度规则判错、接近速度阈值或涉及铁路、星门、传送区、返回的记录。",
+  hard:"从交叉验证中单独查看速度规则判错、接近速度阈值或涉及星门、传送区、返回的记录。",
   challenge:"从保留会话按速度、突变和周边环境抽取。用于检查易混淆事件，不能推算全服准确率。",
   test:"从保留会话随机抽取，正常移动可能占绝大多数。两类盲测都不会参与训练或选型。"
 };
@@ -39,8 +39,8 @@ function FullComparison({run,app,queue}:Pick<Props,"run"|"app"|"queue">){
       const data=await api<Distribution>("learning/compare?"+params,{signal});
       if(signal.aborted)return;
       set(data);
-      if(run.profile.radius && !params.has("gateId") || app.settings.railwayUrl && !params.has("railId"))
-        warn("部分星门或铁路数据不可用，缺少的线索未参与比较。");
+      if(run.profile.radius && !params.has("gateId"))
+        warn("部分星门数据不可用，缺少的线索未参与比较。");
     }catch(e){if(!signal.aborted)warn(errorText(e))}
     finally{if(controller===ref.current)busy(false)}
   }

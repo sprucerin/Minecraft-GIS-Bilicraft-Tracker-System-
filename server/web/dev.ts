@@ -4,13 +4,13 @@ import type { RequestHandler } from "express";
 import type { Connect } from "vite";
 
 // Keep Vite's general file server and admin-only modules off the visitor port.
-const adminSource = /\/(?:App|SettingsView|LearningPage|ModelReview|TrainingPanel|DataExport|PositionAlerts|TeleportZones|learning|learningQuery|learningReport|settings|TravelFilter|TeleportInfo|sampleOverlay)\.|\/components\/Performance\./i;
+const adminSource = /\/(?:App|SettingsView|LearningPage|ModelReview|TrainingPanel|DataExport|PositionAlerts|TeleportZones|learning|learningQuery|learningReport|settings|TravelFilter|Sensitivity|TeleportInfo|sampleOverlay)\.|\/components\/Performance\./i;
 export function visitorFrontend(vite: Connect.Server): RequestHandler {
   return (req, res, next) => {
     const path = req.path;
     if (path === "/" || path === "/index.html" || path === "/@vite/client" || path === "/@react-refresh" ||
         path === "/node_modules/vite/dist/client/env.mjs" || path === "/node_modules/ol/ol.css" ||
-        path === "/src/components/teleportInfo.css" || path === "/src/components/travelFilter.css" ||
+        path === "/src/components/teleportInfo.css" ||
         /^\/node_modules\/\.vite-visitor\/deps\/[\w.-]+\.js$/.test(path) ||
         (/^\/src\/(?:\w+\/)*[\w.-]+\.(?:tsx?|css|svg)$/.test(path) && !adminSource.test(path))) {
       vite(req, res, next);

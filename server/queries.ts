@@ -1,22 +1,29 @@
 import { type JumpSummary,type ScoreDetail,type TravelRule } from "../src/travel.ts";
 import type { Request } from "express";
-import { Store, fields, asPoint } from "./store.ts";
+import { Store, fields, replayFields, asPoint } from "./store.ts";
 import { timeWindow, AFK_MS, rankKeys, titles, metric, ranking } from "../src/shared.ts";
 import { cell } from "./backup.ts";
 import type { HeatmapPoint,PlayerStats } from "../src/types.ts";
-import { playersIn, sessionsIn } from "./statistics.ts";
+import { playersIn, sessionsIn, type StatisticsReader } from "./statistics.ts";
+import {railAnchor} from "../src/utils/rideReplay.ts";
 import { personalActivity, serverActivity } from "./activity.ts";
 
 export function range(q: Request["query"]) {
   return timeWindow(String(q.timeRange ?? "all"), q.customStartTime == null ? undefined : Number(q.customStartTime), q.customEndTime == null ? undefined : Number(q.customEndTime));
 }
 
-export function statistics(s: Store, q: Request["query"], rule?: TravelRule) {
-  const [from, to] = range(q);
-  return { from, to, players: playersIn(s, from, to, false, rule) };
+export function rankingPlayers<T extends PlayerStats>(s:Pick<Store,"cfg">,players:T[]){
+  const blocked=new Set(s.cfg.blacklist.map(n=>n.toLowerCase()));
+  return players.filter(p=>!blocked.has(p.name.toLowerCase()));
 }
 
-export function activity(s: Store, q: Request["query"], rule?: TravelRule) {
+export function statistics(s: StatisticsReader, q: Request["query"], rule?: TravelRule) {
+  const [from, to] = range(q);
+  const players=playersIn(s,from,to,false,rule);
+  return {from,to,players:q.roster==="1"?players:rankingPlayers(s,players)};
+}
+
+export function activity(s: StatisticsReader, q: Request["query"], rule?: TravelRule) {
   const [from,to] = range(q);
   const zone = String(q.timeZone ?? "UTC");
   return q.player == null ? serverActivity(s,from,to,zone,rule) : personalActivity(s,String(q.player),from,to,zone,rule);
@@ -32,7 +39,7 @@ export function heatmap(s: Store, q: Request["query"]) {
   const cursor = Number(q.since ?? -1);
   const delta = Number(q.generation) === s.generation && Number.isSafeInteger(cursor) && cursor >= Math.max(0, s.heatRevision - 120) && cursor <= s.heatRevision;
   const removed = delta ? s.sql("SELECT id FROM removed WHERE ver>?").all(cursor).map(r => Number(r.id)) : [];
-  let sql = "SELECT id,x,y,z,name AS playerName,world,timestamp,endTime FROM points WHERE ";
+  let sql = "SELECT id,x,y,z,name AS playerName,world,timestamp,endTime,id IN (SELECT pointId FROM clipped_idle) AS clippedIdle FROM points WHERE ";
   const args: (number | string)[] = [];
   if (world !== "all") {
     sql += "world=? AND ";
@@ -47,7 +54,7 @@ export function heatmap(s: Store, q: Request["query"]) {
   const points: HeatmapPoint[] = [];
   for (const p of s.sql(sql).iterate(...args)) {
     if (players && !players.has(String(p.playerName))) continue;
-    if (q.excludeAfk !== "false" && Number(p.endTime) - Number(p.timestamp) >= AFK_MS) {
+    if (q.excludeAfk !== "false" && (p.clippedIdle || Number(p.endTime) - Number(p.timestamp) >= AFK_MS)) {
       if (delta) removed.push(Number(p.id));
       continue;
     }
@@ -84,12 +91,29 @@ export function trajectory(s: Store, name: string, q: Request["query"], rule?:Tr
   const sessions = q.view === "points" && !rule ? [] : sessionsIn(s,name,from,to,{rule,evidence,candidates,patchFrom});
   const trajectory = [];
   if (q.view !== "sessions") {
+    const columns=s.sql("SELECT 1 FROM rail_fixes LIMIT 1").get()?replayFields:fields;
     const rows = patchFrom===undefined
-      ? s.sql("SELECT " + fields + " FROM points WHERE name=? AND endTime>=? AND timestamp<=? ORDER BY timestamp,id").iterate(name,from,to)
-      : s.sql("SELECT " + fields + " FROM points WHERE name=? AND timestamp BETWEEN ? AND ? ORDER BY timestamp,id").iterate(name,patchFrom,to);
+      ? s.sql("SELECT " + columns + " FROM points WHERE name=? AND endTime>=? AND timestamp<=? ORDER BY timestamp,id").iterate(name,from,to)
+      : s.sql("SELECT " + columns + " FROM points WHERE name=? AND timestamp BETWEEN ? AND ? ORDER BY timestamp,id").iterate(name,patchFrom,to);
     let broken = patchFrom===undefined;
+    if(broken && q.sync==="1"){
+      const prefix=s.sql("SELECT json FROM rail_prefix WHERE name=?").get(name);
+      const anchor=prefix && railAnchor(JSON.parse(String(prefix.json)),from,to);
+      if(anchor && (!q.world || q.world==="all" || q.world===anchor.world)){
+        trajectory.push(anchor);
+        broken=false;
+      }
+    }
+    if(broken && columns===replayFields && q.sync==="1" && from>0){
+      const prev=s.sql("SELECT "+columns+" FROM points WHERE name=? AND timestamp<? ORDER BY timestamp DESC,id DESC LIMIT 1").get(name,from);
+      if(prev && Number(prev.endTime)<from && (!q.world || q.world==="all" || q.world===prev.world)){
+        const anchor=railAnchor(asPoint(prev),from,to);
+        if(anchor){trajectory.push(anchor);broken=false}
+      }
+    }
     for (const row of rows) {
       const p = asPoint(row);
+      if(p.railFixes)p.railFixes=p.railFixes.filter(f=>f.time>=from && f.time<=to);
       if (q.world && q.world !== "all" && p.world !== q.world) {
         broken = true;
         continue;
@@ -99,8 +123,7 @@ export function trajectory(s: Store, name: string, q: Request["query"], rule?:Tr
       trajectory.push({
         ...p,
         ...(analysis?{analysis}:{}),
-        ...(jump?{jump}:{}),
-        ...(jump && jump.score>=(typeof rule==="object"?rule.threshold:100)?{isTeleport:true}:{}),
+        ...(jump?{jump,isTeleport:true}:{}),
         timestamp: Math.max(p.timestamp, from),
         endTime: Math.min(p.endTime, to),
         isBreak: broken || p.isBreak

@@ -1,3 +1,4 @@
+import {importLimitBytes} from "../src/shared.ts";
 import {Library,validateArchive} from "./learning/storage.ts";
 import {registerLearning} from "./learning/api.ts";
 import {selection,candidates,exportData,displayZone} from "./exportSelection.ts";
@@ -12,9 +13,10 @@ import { Backups, snapshot, restore } from "./backup.ts";
 import { monitor } from "./performance.ts";
 import { Poller } from "./poll.ts";
 import { settings, label, object, teleportZones } from "./validation.ts";
-import { heatmap, leaderCSV } from "./queries.ts";
+import { heatmap, leaderCSV, rankingPlayers } from "./queries.ts";
 import {eventPage,readStats,replayPacket} from "./readViews.ts";
 import { Maps } from "./tiles.ts";
+import {MapStorage} from "./mapStorage.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { deleteAlert, positionAlerts, setRules } from "./positionAlerts.ts";
 import { officialUUID } from "./remote.ts";
@@ -27,16 +29,18 @@ export function createApp(dir: string) {
     recursive: true
   });
   const file = join(dir, "tracker.sqlite");
-  const store = new Store(file),
-    poller = new Poller(store),
+  const store = new Store(file);
+  const disk=new MapStorage(dir);
+  const maps = new Maps(disk);
+  const poller = new Poller(store,maps.remote),
     backups = new Backups(store, file, dir);
   const library=new Library(store,dir);
   backups.learning=()=>library.archive();
   const stats=monitor(store,poller,file);
-  const maps = new Maps();
-  const analysis = new AnalysisRegistry();
+  poller.metrics.attach(disk);
+  const analysis = new AnalysisRegistry(maps.remote);
   const travelRule=(q:Request["query"])=>{
-    const rule=analysis.rule(q,store.cfg.targetUrl,store.cfg.teleportZones,store.cfg.railwayUrl);
+    const rule=analysis.rule(q,store.cfg.targetUrl,store.cfg.teleportZones);
     if(rule && q.model){
       const deployed=library.deployed;
       if(!deployed || q.model!==deployed.run.id+"."+deployed.mode)throw Error("模型已切换，请刷新状态");
@@ -50,21 +54,21 @@ export function createApp(dir: string) {
   const app = express(),
     startTime = Date.now();
   let maintenance = false,
-    stopping = false,
-    retry = 0;
+    stopping = false;
   app.disable("x-powered-by");
   app.use(stats.http.observe("admin"));
-  app.use("/api", localOnly, (req, res, next) => {
+  const writable:express.RequestHandler=(req,res,next)=>{
     if (maintenance && req.method !== "GET") return void res.status(409).json({
       error: "数据库维护中，请稍后重试"
     });
     next();
-  });
+  };
+  app.use("/api",localOnly,writable);
   async function change(reason: "before-restore" | "before-clear" | "before-trim", fn: () => unknown) {
     if (maintenance || backups.running) throw Error("数据库正忙，请稍后重试");
     maintenance = true;
-    poller.cancel();
     try {
+      poller.cancel(true);
       if (store.sql("SELECT 1 FROM players LIMIT 1").get() || library.marks.size || library.runs.length) await backups.save(reason);
       return fn();
     } finally {
@@ -73,7 +77,7 @@ export function createApp(dir: string) {
     }
   }
   app.post("/api/database/import", express.json({
-    limit: "512mb"
+    limit: importLimitBytes
   }), route(async (req, res) => {
     if (req.body?.schemaVersion !== 2) throw Error("只支持第 2 版 JSON 备份，请选择已转换的数据文件");
     const archive=req.body.learning===undefined?undefined:validateArchive(req.body.learning);
@@ -92,6 +96,8 @@ export function createApp(dir: string) {
   app.use(express.json({
     limit: "1mb"
   }));
+  // A slow request body may have started before maintenance was acquired.
+  app.use("/api",writable);
   const stopLearning=registerLearning(app,route,store,file,library,travelRule);
   app.get("/api/performance",(_req,res)=>{res.json({...stats.report(), tiles:maps.cache.report()})});
   let observedModel=library.deployed,modelRevision=1;
@@ -113,6 +119,8 @@ export function createApp(dir: string) {
         positionLimits:store.get("positionLimits",null),
         mapId: createHash("sha256").update(JSON.stringify([store.cfg.targetUrl, store.cfg.railwayUrl])).digest("hex"),
         isMonitoring: autoTrack && !maintenance,
+        feed:poller.feed(),
+        railMonitor:store.cfg.railwayUrl?poller.rides.status:undefined,
         lastPollTime: poller.lastPollTime,
         lastPollStatus: poller.lastPollStatus,
         errorMessage: poller.errorMessage,
@@ -126,6 +134,7 @@ export function createApp(dir: string) {
         nextAutoBackupTime: backups.next,
         lastAutoBackupTime: backups.last || null,
         lastAutoBackupFilename: backups.filename,
+        backupWarning: backups.warning,
         revision: store.revision,
         playersRevision:store.playersRevision, eventsRevision:store.eventsRevision, settingsRevision:store.settingsRevision,
         heatRevision: store.heatRevision,
@@ -133,11 +142,9 @@ export function createApp(dir: string) {
       }
     });
   });
-  app.get("/api/analysis/rail",route(async (_,res)=>res.json(await analysis.loadRail(store.cfg.railwayUrl))));
   app.get("/api/analysis/gates",route(async (_,res)=>res.json(await analysis.load(store.cfg.targetUrl))));
-  for(const path of ["/api/statistics","/api/statistics/activity","/api/statistics/replay"])app.get(path,(req,res)=>{
-    readStats(store,stats,"admin",req,res,travelRule(req.query));
-  });
+  for(const path of ["/api/statistics","/api/statistics/activity","/api/statistics/replay","/api/statistics/rail","/api/statistics/teleports"])app.get(path,route((req,res)=>
+    readStats(store,stats,"admin",req,res,travelRule(req.query))));
   app.post("/api/position-alerts/rules",route((req,res)=>{
     res.json(setRules(store,req.body?.limits,req.body?.initial===true));
   }));
@@ -163,7 +170,7 @@ export function createApp(dir: string) {
     if (!store.find(req.params.name)) return void res.status(404).json({
       error: "找不到该玩家"
     });
-    res.json(stats.read("玩家轨迹",()=>replayPacket(store,req.params.name,req.query,travelRule(req.query),"admin")));
+    stats.sendJSON(res,stats.read("玩家轨迹",()=>replayPacket(store,req.params.name,req.query,travelRule(req.query),"admin")));
   });
   app.get("/api/player/:name/uuid", route(async (req, res) => {
     const name = label(req.params.name),
@@ -223,6 +230,12 @@ export function createApp(dir: string) {
     if(input.action==="add"){
       const [zone]=teleportZones([{...object(input.zone),id:randomUUID()}]);
       next=[...current,zone];
+    }else if(input.action==="rename"){
+      const id=label(input.id),name=label(input.name);
+      const zone=current.find(z=>z.id===id);
+      if(!zone || (input.previousName!==undefined && input.previousName!==zone.name))
+        throw Error("传送区已变更，请刷新后重试");
+      next=current.map(z=>z===zone?{...z,name}:z);
     }else if(input.action==="remove"){
       const id=label(input.id);
       next=current.filter(z=>z.id!==id);
@@ -235,9 +248,20 @@ export function createApp(dir: string) {
     res.json({zones:next});
   }));
   app.post("/api/settings", route(async (req, res) => {
-    const previousSlots=store.cfg.autoBackupSlots;
+    const {base,...patch}=object(req.body);
+    const current=store.cfg;
+    if(base!==undefined){
+      const token=object(base),original=object(token.values);
+      const conflict=token.generation!==store.generation ||
+        (token.revision!==store.settingsRevision && Object.keys(patch).some(k=>
+          !Object.hasOwn(original,k) || original[k]!==current[k as keyof typeof current]));
+      if(conflict)return void res.status(409).json({error:"其他页面已修改这些设置，草稿未保存。请放弃更改后按最新设置重新编辑。"});
+    }else if(Object.keys(current).every(k=>Object.hasOwn(patch,k))){
+      return void res.status(409).json({error:"旧版整表设置缺少版本信息，请刷新页面后重新编辑"});
+    }
+    const previousSlots=current.autoBackupSlots;
     const next = settings({
-      ...object(req.body),
+      ...patch,
       // Preserve the legacy counter baseline. Replay filters are read-only query parameters.
       teleportSpeedThreshold: store.cfg.teleportSpeedThreshold,
       teleportZones: store.cfg.teleportZones,
@@ -248,8 +272,10 @@ export function createApp(dir: string) {
       await change("before-trim", () => store.configure(next));
     } else {
       const changed = next.targetUrl !== store.cfg.targetUrl || next.pollIntervalSec !== store.cfg.pollIntervalSec || next.autoTrack !== store.cfg.autoTrack;
+      const railChanged=next.railwayUrl!==store.cfg.railwayUrl;
       store.configure(next);
       if (changed && !stopping) poller.start();
+      else if(railChanged && !stopping){poller.rides.cancel();poller.rides.start()}
     }
     if(next.autoBackupSlots<previousSlots)await backups.resize();
     res.json({
@@ -284,8 +310,9 @@ export function createApp(dir: string) {
     const filter=selection(req.query),rule=travelRule(req.query);
     const players=rule===undefined ? exportData(store.db,filter).stats() :
       playersIn(store,filter.from,filter.to,false,rule).filter(p=>!filter.names || filter.names.has(p.name));
-    res.attachment("Minecraft-GIS-rankings.csv").send(leaderCSV(players));
+    res.attachment("Minecraft-GIS-rankings.csv").send(leaderCSV(rankingPlayers(store,players)));
   }));
+  app.get("/api/backups/automatic-count",route(async (_req,res)=>res.json({count:(await backups.automaticFiles()).length})));
   app.post("/api/backups/trigger", route(async (req, res) => res.json({
     filename: await backups.save("manual",displayZone(req.body?.displayZone))
   })));
@@ -307,17 +334,13 @@ export function createApp(dir: string) {
   };
   app.use(errors);
   const timer = setInterval(() => {
-    if (maintenance || backups.running || !backups.next || Date.now() < Math.max(backups.next, retry) || !store.counts().total) return;
-    void backups.save("auto").catch(() => {
-      retry = Date.now() + 60000;
-      console.error("自动备份失败，请检查数据目录权限及可用磁盘空间");
-      store.log("system", "自动备份失败，请检查可用磁盘空间");
-    });
+    if (!maintenance && !stopping) void backups.automatic();
   }, 10000);
   timer.unref();
   poller.start();
   function beginShutdown() {
     stopping = true;
+    stats.close();
     clearInterval(timer);
     poller.cancel();
     stopLearning();
@@ -332,6 +355,10 @@ export function createApp(dir: string) {
     beginShutdown,
     close() {
       beginShutdown();
+      maps.remote.close();
+      maps.cache.clear();
+      poller.metrics.flush();
+      disk.close();
       store.tx(() => store.stopAll());
       store.db.close();
     }

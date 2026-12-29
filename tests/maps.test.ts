@@ -6,7 +6,8 @@ import { settings } from "../server/validation.ts";
 import { dynRoot, railRoot, playerURL, site } from "../server/addresses.ts";
 import { flatProvider, railwayProvider, Maps } from "../server/tiles.ts";
 import { landmarks, railway } from "../server/remote.ts";
-import { sourceGrid } from "../src/map/tileGrid.ts";
+import { sourceGrid, tileRequest, tilePlan } from "../src/map/tileGrid.ts";
+import { railwayTileOrigin, publicRailURL } from "../src/mapSource.ts";
 import { toExtent } from "../src/map/coordinates.ts";
 const dyn = "https://example.test/games/demo/";
 const rail = "https://example.test/transit/";
@@ -113,6 +114,63 @@ test("railway XYZ and Dynmap tiles cover the same world location at each native 
     assert.deepEqual(cells[0],cells[1]);
   }
 });
+test("public railway XYZ tiles agree with the proxy, live grid and export plan at a nonzero minimum zoom", () => {
+  const template=railwayTileOrigin+"/Paralon_19th/{z}/{x}/{y}.png";
+  const p=railwayProvider(rail,"Paralon",{worldTiles:{Paralon:{
+    tileUrl:template,mapOffset:[-17407,480],maxNativeZoom:8,minNativeZoom:2,tileSize:256,mapScale:2
+  }}});
+  const grid=sourceGrid(p.spec);
+  const coord=grid.getTileCoordForCoordAndResolution([10429,5697],4);
+  assert.deepEqual(coord,[3,9,10]);
+  const expected=railwayTileOrigin+"/Paralon_19th/5/9/10.png";
+  assert.equal(p.url(3,9,10),expected);
+  const request=tileRequest(p.spec,coord);
+  assert.equal(request.direct,expected);
+  assert.equal(request.url,"/api/tiles/"+p.spec.key+"/3/9/10");
+  assert.deepEqual(tilePlan(p.spec,grid.getTileCoordExtent(coord),4,4).request(9,10),request);
+  assert.equal(tileRequest(p.spec,[0,3,3]).direct,railwayTileOrigin+"/Paralon_19th/2/3/3.png");
+  assert.equal(tileRequest(p.spec,[0,4,0]).direct,null);
+  assert.throws(()=>p.url(6,-1,0),{status:404});
+  assert.equal(railwayProvider(rail,"A",train).spec.direct,undefined);
+  assert.equal(tileRequest({...p.spec,kind:"dynmap"},coord).direct,undefined);
+  assert.equal(publicRailURL({...p.spec.direct!,directory:"../private"},0,1,1),null);
+});
+
+test("the approved third-party railway pyramid is discoverable and its proxy merges and caches requests",async t=>{
+  const m=new Maps();
+  t.after(()=>m.remote.close());
+  const requests:string[]=[];
+  const template=railwayTileOrigin+"/World_B/{z}/{x}/{y}.png";
+  t.mock.method(globalThis,"fetch",async (url:string,options:RequestInit)=>{
+    requests.push(url);
+    assert.equal(options.redirect,"error");
+    if(url===rail+"api/v1/config")return Response.json({worldTiles:{A:{...train.worldTiles.A,tileUrl:template}}});
+    return new Response(new Uint8Array(32),{headers:{"content-type":"image/png"}});
+  });
+  const cfg={targetUrl:"",railwayUrl:rail};
+  const {sources:[spec]}=await m.describe(cfg,"A");
+  assert.equal(spec.direct?.directory,"World_B");
+  assert.equal(requests.length,1);
+  const read=()=>m.image(cfg,spec.key,5,260,255);
+  await Promise.all([read(),read(),read()]);
+  await read();
+  assert.deepEqual(requests,[rail+"api/v1/config",railwayTileOrigin+"/World_B/9/260/255.png"]);
+});
+
+test("railway direct and proxy URLs cannot escape the specific public bucket or expose signed links", () => {
+  const path="/Other_world/{z}/{x}/{y}.png";
+  const provider=(tileUrl:string)=>railwayProvider(rail,"A",{worldTiles:{A:{...train.worldTiles.A,tileUrl}}});
+  for (const tpl of [
+    "https://another.r2.dev"+path,railwayTileOrigin+".invalid"+path,railwayTileOrigin+"@example.org"+path,
+    railwayTileOrigin.replace("https:","http:")+path,railwayTileOrigin.replace("//","//user:password@")+path,
+    railwayTileOrigin+"/a/.."+path,railwayTileOrigin+"/%2e%2e"+path,
+    railwayTileOrigin+path+"?token=hidden",railwayTileOrigin+path+"#hidden",railwayTileOrigin+path+".html"
+  ]) assert.throws(()=>provider(tpl));
+  const legacy=provider("/private/{z}/{x}/{y}?token=hidden");
+  assert.equal(legacy.spec.direct,undefined);
+  assert.doesNotMatch(JSON.stringify(legacy.spec),/hidden|example\.test/);
+});
+
 test("site selection follows the saved URLs, routes markers and railway data, and rejects invalid tiles", async t => {
   const paths: string[] = [];
   const server = createServer((req, res) => {

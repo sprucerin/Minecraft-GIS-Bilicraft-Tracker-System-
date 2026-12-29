@@ -1,10 +1,11 @@
 import {StrokePad} from "./StrokePad";
 import {RangeInput} from "./RangeInput";
+import {allowDirect, setDirect, watchDirect} from "../map/railLink";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { ArrowUpFromLine, ChevronDown, ChevronLeft, Clock3, Globe, X, Layers, LoaderCircle } from "lucide-react";
 import { Help } from "./Help";
-import { errorText, post, instant, localTimes, rangeInZone, type Range } from "../utils/api";
-import type { TimeRange } from "../shared";
+import { atInstant, customRange, errorText, post, instant, localTimes, rangeInZone, type Range } from "../utils/api";
+import { importLimitBytes, type TimeRange } from "../shared";
 import type { MonitorSettings, PlayerStats, ServerStatus } from "../types";
 import type { Layers as LayerOptions } from "../map/vectors";
 import type { PositionAlert } from "../positionAlerts";
@@ -28,9 +29,7 @@ export type State = {
 };
 export type ViewState = State | (Pick<State, "go" | "timeZone" | "manual" | "refresh" | "notify" | "players" | "map"> & {
   status: import("../visitor").ViewStatus;
-  travel: Pick<State["travel"], "query" | "replayQuery" | "rule" | "loading"> & {
-    sensitivity: number; level: (n?: number) => void; customized: boolean;
-  };
+  travel: Pick<State["travel"], "query" | "replayQuery" | "rule" | "loading">;
   viewRevision: number;
 });
 export type ViewProps = { app: ViewState; active: boolean };
@@ -78,7 +77,7 @@ export function FileImport({
 }) {
   const [busy, setBusy] = useState(false);
   async function load(file: File) {
-    if (file.size > 512 * 1024 * 1024) return notify("文件超过 512 MiB，未修改现有记录");
+    if (file.size > importLimitBytes) return notify("文件超过 512 MiB，未修改现有记录");
     if (!confirm("导入 " + file.name + " 将整体替换现有记录，即使文件中只有部分玩家或时段。已有记录会先备份，采集将暂停。新格式还会恢复地图网址、系统设置、黑名单、告警规则和文件内的显示时区。含训练数据的文件将恢复标注、模型及启用状态。仅导入可信文件。继续吗？")) return;
     setBusy(true);
     try {
@@ -123,6 +122,31 @@ export const timeNames: Record<TimeRange, string> = {
   custom: "自定义"
 };
 
+export function TimeField({value,field,change,label=field==="start"?"开始时间":"结束时间"}:{
+  value:Range;field:"start"|"end";change:(r:Range)=>void;label?:string;
+}){
+  const later=field==="start"?"startLater":"endLater";
+  const times=localTimes(value[field],value.zone);
+  const current=times[value[later] && times.length===2?1:0];
+  return <div className="timeField">
+    <label>{label}<input type="datetime-local" aria-label={label} step="0.001" value={value[field]}
+      onChange={e=>change({...value,[field]:e.target.value,[later]:false})}/>
+      {value[field] && !times.length && <small className="warning">此时刻在当前时区不存在</small>}
+    </label>
+    <div className="timeShortcuts" role="group" aria-label={field==="start"?"快捷调整起点":"快捷调整终点"}>
+      {[-1,-.5,0,.5,1].map(h=><button type="button" key={h} disabled={h!==0 && current===undefined}
+        onClick={()=>change(atInstant(value,field,h===0?Date.now():current+h*3600000,value.zone))}>
+        {h===0?"现在时刻":(h>0?"+":"")+h+"h"}
+      </button>)}
+    </div>
+    {times.length===2 && <label>{label}重复，请选择
+      <select value={value[later]?1:0} onChange={e=>change({...value,[later]:e.target.value==="1"})}>
+        {times.map((t,i)=><option key={t} value={i}>{instant(t)}</option>)}
+      </select>
+    </label>}
+  </div>;
+}
+
 export function TimePicker({
   value: range,
   zone,
@@ -136,26 +160,10 @@ export function TimePicker({
 }) {
   const value=rangeInZone(range,zone);
   return <div className="group"><h3>{headingIcon && <Clock3/>}时间范围 <small className="zone">{zone}</small></h3><div className="choices time">
-    {(["1h", "24h", "7d", "30d", "all", "custom"] as const).map(k => <button key={k} aria-pressed={value.kind === k} onClick={() => change({
-        ...value,
-        kind: k
-      })}>{timeNames[k]}</button>)}
-  </div>{value.kind === "custom" && (["start","end"] as const).map(key => {
-    const label = key === "start" ? "开始时间" : "结束时间";
-    const times = localTimes(value[key],zone);
-    const later = key === "start" ? "startLater" : "endLater";
-    return <React.Fragment key={key}>
-      <label>{label}<input type="datetime-local" aria-label={label} step="0.001" value={value[key]}
-        onChange={e => change({...value,[key]:e.target.value,[later]:false})} />
-        {value[key] && !times.length && <small className="warning">此时刻在当前时区不存在</small>}
-      </label>
-      {times.length === 2 && <label>{label}重复，请选择
-        <select value={value[later] ? 1 : 0} onChange={e => change({...value,[later]:e.target.value === "1"})}>
-          {times.map((t,i) => <option key={t} value={i}>{instant(t)}</option>)}
-        </select>
-      </label>}
-    </React.Fragment>;
-  })}</div>;
+    {(["1h", "24h", "7d", "30d", "all", "custom"] as const).map(k => <button key={k} aria-pressed={value.kind===k}
+      onClick={()=>change(k==="custom" && value.kind!==k?customRange(Date.now(),undefined,zone):{...value,kind:k})}>{timeNames[k]}</button>)}
+  </div>{value.kind==="custom" && (["start","end"] as const).map(field=>
+    <TimeField key={field} field={field} value={value} change={change}/>)}</div>;
 }
 
 export function WorldSelect({world,onWorld}:{world:string;onWorld:(world:string)=>void}){
@@ -210,17 +218,25 @@ export function Toggle({
   </div>;
 }
 
+function RailLinkToggle() {
+  const enabled=React.useSyncExternalStore(watchDirect,allowDirect);
+  return <Toggle label="允许铁路底图直连" on={enabled} change={setDirect}
+    help="允许浏览器从铁路公共图床直接取图。图床可见你的网络地址和瓦片坐标。关闭后经 MGIS 获取底图。仅对本机浏览器生效，热力图、轨迹回放与导出共用此设置，线路与站名不受影响。"/>;
+}
+
 export function LayerList({
-  layers, set, replay = false, exporting = false
+  layers, set, replay = false, exporting = false, railway = false
 }: {
   layers: LayerOptions;
   set: (l: LayerOptions) => void;
   replay?: boolean;
   exporting?: boolean;
+  railway?: boolean;
 }) {
   const controls=<div className="group">
     {exporting && <h3><Layers/>地图图层</h3>}
     <Slide label="底图亮度" max={200} value={layers.light} set={light=>set({...layers,light})}/>
+    {railway && !exporting && <RailLinkToggle/>}
     <Toggle label="坐标网格" on={layers.grid} change={grid=>set({...layers,grid})}
       help={exporting?undefined:"在地图上标出 X、Z 坐标。网格间距随缩放调整，方便估算位置和距离。"}/>
     {!replay && <Toggle label="在线玩家雷达" on={layers.radar} change={radar=>set({...layers,radar})}
@@ -234,8 +250,6 @@ export function LayerList({
     <Toggle label="铁路与站名" on={layers.rail} change={rail=>set({...layers,rail})}
       help={exporting?undefined:"按线路颜色显示铁路和车站。点击线路查看沿途车站，点击车站查看经过的线路和换乘信息。"}/>
     {layers.rail && <div className="markerTypes railOptions">
-      {replay && <Toggle label="计算铁路匹配度" on={layers.overlap} change={overlap=>set({...layers,overlap})}
-        help="离铁路越近、移动方向与线路越平行，得分越高。往返得分相同，垂直穿越或相距 12 米及以上时单次得分为零。停留时只看距离。当前与过去 30 秒的连续轨迹各占一半。大于 80% 显示绿色，30% 至 80% 黄色，10% 至不足 30% 橙色，低于 10% 红色。铁路匹配度不能证明玩家乘车。"/>}
       <StrokePad label="铁路" width={layers.railWidth} alpha={layers.railAlpha} change={(railWidth,railAlpha)=>set({...layers,railWidth,railAlpha})}/>
     </div>}
   </div>;

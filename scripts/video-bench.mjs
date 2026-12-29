@@ -42,6 +42,9 @@ try{
   page.on("pageerror",e=>{errors.push(e.message);console.error("Page error",e.message)});
   // Use real FileSystemWritableFileStream writes without opening an OS dialog.
   await page.addInitScript(()=>{
+    // This benchmark injects faults specifically at the proxy. The offline
+    // web benchmark exercises direct imagery and the CORS fallback separately.
+    localStorage.setItem("mgis:railway-direct","off");
     window.showSaveFilePicker=async ({suggestedName})=>{
       const dir=await navigator.storage.getDirectory();
       return window.outputFile=await dir.getFileHandle(suggestedName,{create:true});
@@ -58,7 +61,6 @@ try{
   await button("轨迹回放").click();
   const aside=page.locator("aside:visible");
   await aside.getByRole("checkbox",{name:"铁路与站名"}).check();
-  await aside.getByRole("checkbox",{name:"计算铁路匹配度"}).check();
   await button("纯色").click();
   await aside.getByLabel("轨迹颜色代码").fill("#ff9955");
   assert.equal(await aside.getByLabel("轨迹色板").inputValue(),"#ff9955");

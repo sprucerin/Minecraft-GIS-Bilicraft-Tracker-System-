@@ -4,10 +4,11 @@ import {isEmpty} from "ol/extent.js";
 import {unByKey} from "ol/Observable.js";
 import type {Engine} from "../map/engine";
 import {paintTracks,setTracks,setStations} from "../map/railLayers";
-import {serviceList,stationBounds,type Railway,type RailTarget} from "../map/railway";
+import {isServiceLine,railFocus,serviceList,stationBounds,type Railway,type RailTarget} from "../map/railway";
 
 export function useRail(engine:RefObject<Engine|null>, data:Railway|undefined, resolution:number, enabled:boolean, world:string,scale:number) {
-  const [focus,select]=useState<RailTarget>();
+  const [target,select]=useState<RailTarget>();
+  const focus=data && railFocus(data,target);
   const [system,filter]=useState("");
   useLayoutEffect(()=>{if(!enabled){select(undefined);filter("")}},[enabled]);
   useLayoutEffect(()=>{select(undefined);filter("")},[world]);
@@ -26,12 +27,13 @@ export function useRail(engine:RefObject<Engine|null>, data:Railway|undefined, r
     const {map,drag,pick,vectors:v}=engine.current!;
     const event=map.on("singleclick",e=>{
       if(!pick.getActive() || drag.getActive())return;
-      const hit=(layer:typeof v.rail)=>map.forEachFeatureAtPixel(e.pixel,f=>f,
+      const hit=(layer:typeof v.rail)=>map.forEachFeatureAtPixel(e.pixel,f=>
+        layer===v.rail && !isServiceLine(data.lines.get(f.get("line")))?undefined:f,
         {layerFilter:l=>l===layer,hitTolerance:5});
       if(hit(v.radar)||hit(v.markers))return;
       const station=hit(v.stations)?.get("station") as string|undefined;
       const line=!station && hit(v.rail)?.get("line") as string|undefined;
-      select(station?{station}:line && line!=="contact"?{line}:undefined);
+      select(station?{station}:line?{line}:undefined);
     });
     const close=(e:KeyboardEvent)=>{if(e.key==="Escape")select(undefined)};
     window.addEventListener("keydown",close);
@@ -39,7 +41,7 @@ export function useRail(engine:RefObject<Engine|null>, data:Railway|undefined, r
   },[engine,enabled,data]);
 
   function locate(target:RailTarget,reset=false) {
-    if(!data)return;
+    if(!data || !railFocus(data,target))return;
     if(reset)filter("");
     select(target);
     const station="station" in target;
@@ -80,7 +82,7 @@ export function RailInfo({data,rail,mapId}:{mapId:string;data:Railway;rail:Retur
   },[open]);
   const station=focus && "station" in focus?focus.station:undefined;
   const route=focus && "line" in focus?data.lines.get(focus.line):undefined;
-  const systems=new Set(open?[...data.lines.values()].map(l=>l.system).filter(s=>s && s!=="contact"):[]);
+  const systems=new Set(open?[...data.lines.values()].filter(isServiceLine).map(l=>l.system).filter(Boolean):[]);
   const {lines,systemCount}=useMemo(()=>serviceList(data,station,system),[data,station,system]);
   const badge=(l:typeof lines[number])=><LineBadge name={data.systems.get(l.system)||l.system||"铁路"}
     color={l.color} src={data.logos.has(l.system)?"/api/railway/systems/logo?id="+encodeURIComponent(l.system)+"&map="+mapId:undefined}/>;

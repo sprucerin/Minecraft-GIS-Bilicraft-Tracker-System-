@@ -1,4 +1,13 @@
 .playerPicker summary small {font-variant-numeric:tabular-nums;font-weight:400}
+.rideShares {display:grid;gap:8px;font-size:12px;overflow-wrap:anywhere}
+.rideShares .row span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rideShares .row b {color:#80d8ff;font-variant-numeric:tabular-nums;flex:none}
+.rideList {max-height:300px;overflow:auto;display:grid;gap:12px}
+.rideEntry {display:grid;gap:5px;font-size:12px;min-width:0;overflow-wrap:anywhere}
+.rideEntry b {color:#80d8ff}
+.rideEntry button {display:flex;justify-content:space-between;gap:6px;min-width:0;height:auto;padding:6px;font-size:12px}
+.rideEntry button span:first-child {white-space:nowrap;font-variant-numeric:tabular-nums}
+.rideEntry button span:last-child {white-space:normal;overflow-wrap:anywhere;text-align:right}
 .roster {display:grid;gap:7px}
 .rosterPlayer,.rosterPlayer a {display:flex;align-items:center;min-width:0;gap:8px}
 .rosterPlayer {justify-content:space-between;font-size:13px;color:#99d5ff}
@@ -22,6 +31,20 @@
 .timeLegend small{margin-right:6px;font-size:11px}
 .timeLegend small i{width:7px;height:7px;border-radius:2px}
 .timeLegend button svg{height:14px;width:14px}
+.timeLegend select{font-size:12px;width:auto;max-width:145px;min-height:26px;padding:3px 6px}
+.timeLegend .speedGraph{--trace:#ffda5c}
+.timeLegend .altitudeGraph{--trace:#82c5ff}
+.timeLegend button[aria-pressed=true]{color:var(--trace);border-color:color-mix(in srgb,var(--trace) 55%,var(--line));background:color-mix(in srgb,var(--trace) 8%,var(--bg))}
+.replayProfile{min-width:0}
+.multiTime .replayProfile{grid-column:2}
+.profileReadout{display:flex;align-items:center;gap:3px 16px;flex-wrap:wrap;min-height:21px;font-size:12px;color:var(--sub)}
+.profileReadout time{color:var(--fg);font:inherit}
+.profilePlot{position:relative;overflow:hidden;border-radius:5px;background:linear-gradient(var(--line) 1px,transparent 1px) left center/100% 25%,var(--field)}
+.profilePlot canvas{display:block;width:100%;height:clamp(74px,11vh,132px);cursor:crosshair;touch-action:pan-y}
+.profilePlot i{position:absolute;inset-block:0;pointer-events:none}
+.profilePlot .timeNeedle{opacity:.65}
+.profileCross{border-left:1px dashed #dbe5f6}
+.profileCross b{position:absolute;left:-.5px;width:9px;height:9px;border:1.5px solid var(--bg);border-radius:50%;transform:translate(-50%,-50%)}
 .timeLegend small:last-child i {background:repeating-linear-gradient(-45deg,#536477,#536477 2px,#b6c3d6 2px,#b6c3d6 3px)!important}
 .multiTime {grid-template-columns:fit-content(32%) minmax(0,1fr);column-gap:12px}
 .multiTime .timeLegend {grid-column:1/-1}
@@ -38,8 +61,16 @@
 .timeTicks span:not(:nth-child(2)){flex:none}
 .timeRangeAction{color:var(--gold);justify-content:center}
 .playerStrip{padding-block:9px}
+@media(min-width:821px){
+  .playerStrip:has(.replayProfile){max-height:70%;overflow:auto}
+}
 @media(max-width:820px){
   .playerStrip{max-height:43%;overflow:auto}
+  .playerStrip:has(.replayProfile){max-height:58%}
+  .profileReadout{gap:1px 9px;font-size:11px;min-height:36px}
+  .profileReadout time{width:100%}
+  .profilePlot canvas{height:72px}
+  .timeLegend select{max-width:108px}
   .multiTime {column-gap:7px}
   .multiTime .timeTicks span:nth-child(2){display:none}
   .multiTime .timeRangeAction{grid-column:1/-1}
@@ -50,9 +81,7 @@
   .liveRoster{max-height:44px;overflow:auto}
   .playerStrip>.row:first-child{flex-wrap:wrap}
 }
-.visitorSensitivity{border-block:1px solid var(--line);padding-block:10px;display:grid;gap:8px;min-width:0}
-.visitorSensitivity small,.jumpLegend{color:var(--sub);font-size:12px}
-.visitorSensitivity .row button{font-size:12px;padding:3px 6px;min-height:0}
+.jumpLegend{color:var(--sub);font-size:12px}
 .jumpLegend{display:flex;flex-wrap:wrap;gap:6px 12px}
 .jumpLegend span{display:inline-flex;align-items:center;gap:5px}
 .jumpLegend i{width:19px;border-top:2px dashed}

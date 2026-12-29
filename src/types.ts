@@ -10,10 +10,31 @@ export interface PlayerPosition {
   timestamp: number;
 }
 
+// A single confirmed passenger observation. No train ID or passenger roster.
+export interface RailFix {
+  run: number;
+  time: number;
+  x: number;
+  z: number;
+  kph?: number;
+  station?: string;
+  lineName?: string;
+  origin?: string;
+  destination?: string;
+  express?: boolean;
+  via?: [number,number][];
+  matched: boolean;
+  end?: "left" | "gone" | "lost";
+}
+
 export interface PlayerTrajectoryPoint {
-  /** Default decision for clients that do not adjust sensitivity. */
+  railFixes?: RailFix[];
+  railOnly?: boolean;
+  /** Expanded for presentation only. */
+  ride?: RailFix;
+  /** Server decision on public replay. */
   isTeleport?: boolean;
-  /** Public replay candidate, without the underlying evidence. */
+  /** Confirmed public replay event without the underlying evidence. */
   jump?: import("./travel.ts").JumpSummary;
   /** Query-only evidence for the incoming move. */
   analysis?: import("./travel.ts").ScoreDetail;
@@ -55,6 +76,11 @@ export interface PlayerStats {
 }
 
 export interface OnlineSession {
+  /** Recorded arrival at a clipped boundary whose origin was omitted. */
+  entryMeters?: number;
+  entryAt?: number;
+  /** Unobserved open intervals. The endpoints themselves are observations. */
+  gaps?: [number,number][];
   id: string;
   playerName: string;
   startTime: number;
@@ -99,6 +125,13 @@ export type PlayerSortOption = 'name' | 'status' | 'onlineTime' | 'activeTime' |
 export type SortOrder = 'asc' | 'desc';
 
 export interface ServerStatus {
+  railMonitor?: {
+    at:number; trains:number; riders:number; failed:boolean; geometry:boolean;
+    mode:"idle"|"connecting"|"ws"|"http"; lastFrame?:number; reconnects:number;
+    pluginOnline?:boolean; metaAt?:number; clockOffset?:number; geoVersion?:string;
+    rejected:number; polls:number; pollErrors:number;
+  };
+  feed?: {state:"ok"|"delayed"|"lost"|"paused"|"starting"; ageSec:number|null};
   positionLimits?:import("./positionAlerts.ts").Limits|null;
   snapshotId: string;
   mapId: string;
@@ -123,6 +156,7 @@ export interface ServerStatus {
   autoBackupPath?: string;
   nextAutoBackupTime?: number | null;
   lastAutoBackupTime?: number | null;
+  backupWarning?:string;
   lastAutoBackupFilename?: string | null;
   serverStartTime?: number;
 }

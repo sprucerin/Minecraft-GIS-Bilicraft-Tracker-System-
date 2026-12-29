@@ -58,7 +58,7 @@ export default function App() {
       return () => clearTimeout(id);
     }
   }, [notice]);
-  const travel=useTravelFilter(data?data.status.mapId+":"+data.status.serverStartTime:"",data?.settings.teleportZones,!!data?.settings.railwayUrl,data?.status.analysisModel);
+  const travel=useTravelFilter(data?data.status.mapId+":"+data.status.serverStartTime:"",data?.settings.teleportZones,data?.status.analysisModel);
   if (!data) return <div className="veil">{offline ? "无法连接 MGIS 服务" : "正在读取数据库…"}<button onClick={refresh}>重新连接</button></div>;
   const app: State = {
     travel,
@@ -91,7 +91,7 @@ export default function App() {
         <span>Minecraft <strong>GIS</strong><small>v{__MGIS_VERSION__}</small></span>
       </div>
       <nav aria-label="主导航">{tabs.map(([id, text, Icon]) => <button key={id} onClick={() => go(id)} aria-current={page === id ? "page" : undefined}><Icon />{text}</button>)}</nav>
-      <div className="system"><span className="metric"><Users/>{s.currentOnlineCount} 在线</span>
+      <div className="system"><span className="metric"><Users/>{s.feed?.state==="lost" || s.feed?.state==="delayed"?"上次 ":""}{s.currentOnlineCount} 在线</span>
         <button className={"status " + (state === "采集中" ? "ok" : offline || s.lastPollStatus === "error" ? "error" : "")} onClick={() => go("settings")} title={s.errorMessage || state}><i />{state}</button>
         <button title="刷新状态与玩家列表，自动模式下同步热力点" aria-label="刷新状态" className="icon" disabled={busy} onClick={refresh}><RefreshCw className={busy ? "spin" : ""} /></button>
       </div>

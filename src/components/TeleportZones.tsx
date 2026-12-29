@@ -1,5 +1,5 @@
 import {useMemo,useState} from "react";
-import {ArrowLeft,Flame,MapPin,RefreshCw,Scan,Save,Trash2,X} from "lucide-react";
+import {ArrowLeft,Flame,MapPin,Pencil,RefreshCw,Scan,Save,Trash2,X} from "lucide-react";
 import {LayerList,Sidebar,WorldSelect,type PageProps} from "./common";
 import {MapView} from "./MapView";
 import {defaultLayers} from "../map/vectors";
@@ -20,21 +20,24 @@ export function TeleportZones({app,active,close}:PageProps & {close:()=>void}){
   const [drawing,draw]=useState(false);
   const [focus,locate]=useState<XY>();
   const [name,rename]=useState("");
+  const [editing,edit]=useState<{id:string;previousName:string;name:string}>();
   const [busy,save]=useState(false);
   const zones=useMemo(()=>app.settings.teleportZones.filter(z=>z.world===world),[app.settings.teleportZones,world]);
   const nextName="传送区 "+(zones.length+1);
   function switchWorld(w:string){
     if(w===world)return;
-    draw(false);select(null);rename("");locate(undefined);heat.choosePlayer("");choose(w);
+    draw(false);select(null);rename("");edit(undefined);locate(undefined);heat.choosePlayer("");choose(w);
   }
-  async function update(data:{action:"add";zone:Bounds & {world:string;name:string}}|{action:"remove";id:string}){
+  async function update(data:{action:"add";zone:Bounds & {world:string;name:string}}|{action:"remove";id:string}|
+    {action:"rename";id:string;previousName:string;name:string}){
     if(busy)return;
     save(true);
     try{
       await post("teleport-zones",data);
       if(data.action==="add"){select(null);rename("")}
+      if(data.action==="rename")edit(undefined);
       await app.refresh();
-      app.notify(data.action==="add"?"已保存传送区":"已移除传送区");
+      app.notify({add:"已保存传送区",rename:"已重命名传送区",remove:"已移除传送区"}[data.action]);
     }catch(e){app.notify(errorText(e))}
     finally{save(false)}
   }
@@ -88,10 +91,25 @@ export function TeleportZones({app,active,close}:PageProps & {close:()=>void}){
       <div className="group">
         <h3><MapPin/>当前世界 · {zones.length} 个传送区</h3>
         {!zones.length && <small>尚未标记传送区</small>}
-        {zones.map(z=><div key={z.id} className="zoneRow">
+        {zones.map(z=>editing?.id===z.id?<form className="zoneDraft" key={z.id} onSubmit={e=>{
+          e.preventDefault();
+          const next=editing.name.trim();
+          if(next && next!==editing.previousName)void update({action:"rename",...editing,name:next});
+        }}>
+          <label>重命名传送区<input autoFocus required maxLength={60} disabled={busy} value={editing.name}
+            onFocus={e=>e.currentTarget.select()} onChange={e=>edit({...editing,name:e.target.value})}
+            onKeyDown={e=>{if(e.key==="Escape" && !e.nativeEvent.isComposing)edit(undefined)}}/></label>
+          <small>{describe(z)}</small>
+          <div className="row">
+            <button className="primary" disabled={busy || !editing.name.trim() || editing.name.trim()===editing.previousName}><Save/>保存名称</button>
+            <button type="button" disabled={busy} onClick={()=>edit(undefined)}>取消</button>
+          </div>
+        </form>:<div key={z.id} className="zoneRow">
           <button title={"定位 "+z.name} onClick={()=>locate({x:(z.minX+z.maxX)/2,z:(z.minZ+z.maxZ)/2})}>
             <strong>{z.name}</strong><small>{describe(z)}</small>
           </button>
+          <button className="icon" title="重命名传送区" aria-label={"重命名 "+z.name} disabled={busy}
+            onClick={()=>edit({id:z.id,previousName:z.name,name:z.name})}><Pencil/></button>
           <button className="icon" aria-label={"删除 "+z.name} disabled={busy} onClick={()=>{
             if(confirm("删除传送区「"+z.name+"」？此操作不会删除玩家记录。"))void update({action:"remove",id:z.id});
           }}><Trash2/></button>

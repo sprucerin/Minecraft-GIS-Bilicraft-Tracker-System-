@@ -1,4 +1,6 @@
 import type {PlayerTrajectoryPoint as Point} from "./types.ts";
+import {possibleMotion,confirmsRide} from "./ride.ts";
+import {sameRide} from "./utils/rideReplay.ts";
 
 export type Gate={x:number;z:number};
 export type Position=Gate & {y:number};
@@ -8,9 +10,9 @@ export type TeleportZone=import("./map/coordinates.ts").Bounds & {
 export const jumpColors={speed:"#ff5252",gate:"#c47aff",displacement:"#ffdb46",zone:"#48e28c",back:"#4e9aff"};
 export type JumpKind=keyof typeof jumpColors;
 export const jumpTitles:Record<JumpKind,string>={speed:"速度与突变",gate:"星门传送",displacement:"位移判定",zone:"传送区识别",back:"/back 返回识别"};
-export type JumpSummary={score:number;kind:JumpKind};
+export type JumpSummary={score:number;kind:JumpKind;route?:string};
 export const gateWorlds=["Paralon","HyperionVoid"] as const;
-export type GateCatalog={id:string;worlds:Partial<Record<typeof gateWorlds[number],Gate[]>>};
+export type GateCatalog={id:string;worlds:Partial<Record<typeof gateWorlds[number],(Gate & {name?:string})[]>>};
 export const defaultAnalysisSpeed=60;
 export const minMoveMs=250;
 export const minThreshold=30, defaultThreshold=60, maxThreshold=80;
@@ -27,18 +29,16 @@ export function sensitivityLevel(threshold:number){
 // Four X/Z coordinates per confirmed move, preserving repeated arrivals.
 export type JumpEndpoints={world:string;name:string;points:number[]};
 export type MileageSummary={retained:number;archived:number;excluded:number;uncertain:number;count:number};
-export type RailMatch={alignment:number;route:number;speed:number;fit:number};
-export type ScoreDetail={
+export type ScoreDetail=JumpSummary & {
   prediction?:import("./learning.ts").Prediction;
-  score:number;kind:JumpKind;
   speed:number;displacement:number;spike:number;turn:number;
   gate:number;zone:number;back:number;mechanism:number;
-  continuous:number;rail:number;deduction:number;
+  continuous:number;deduction:number;
   neighbors:number;median?:number;angle?:number;extreme:boolean;coherence:number;
   gateFrom?:number;gateTo?:number;sameGate?:boolean;gateMissing?:boolean;
   zoneFrom?:string;zoneTo?:string;
   match?:{meters:number;seconds:number;rank:number;score:number};
-  railway?:RailMatch;railAvailable:boolean;
+  confirmedRide?:boolean;
 };
 // Numeric rules are the fixed recording/legacy distance calculation only.
 // Interactive views consume scores attached to query results, never stored points.
@@ -46,7 +46,6 @@ export type AnalysisRule={
   model?:{mode:import("./learning.ts").Active["mode"];run:import("./learning.ts").TrainingRun};
   speed:number;threshold:number;radius?:number;catalog?:GateCatalog;displacement?:number;
   zones?:ReadonlyArray<TeleportZone>;back?:number;
-  rail?:{id:string;networks:Map<string,(a:Position,b:Position,ms:number)=>RailMatch|undefined>};
 };
 export type TravelRule=number|AnalysisRule;
 
@@ -55,12 +54,16 @@ export function inside(p:Gate,z:TeleportZone){
 }
 
 export function breakReason(a:Point,b:Point,meters:number,rule:TravelRule){
+  if(sameRide(a,b))return;
   if(b.isBreak || a.world!==b.world || a.sessionStart!==b.sessionStart)return "gap";
-  // The local slider can both add and remove jumps relative to the server default.
-  if(b.jump && typeof rule!=="number")return b.jump.score>=rule.threshold?b.jump.kind:undefined;
-  if(b.isTeleport)return "speed";
+  if(!a.ride && !b.ride && confirmsRide(a,b,a.endTime,b.timestamp,a.railFixes,b.railFixes?.[0]))return;
+  // Public replays carry only accepted events. Only admin evidence below is rescored locally.
+  if(b.isTeleport)return b.jump?.kind??"speed";
+  if(typeof rule!=="number" && b.analysis && b.analysis.score>=rule.threshold)return b.analysis.kind;
+  // Switching between the player and the train head is a change of sensor.
+  // Preserve actual teleport evidence but never count an impossible join.
+  if((a.ride || b.ride) && !possibleMotion(meters,b.timestamp-a.endTime))return "gap";
   if(typeof rule==="number")return meters>Math.max(0,b.timestamp-a.endTime)*rule/1000?"speed":undefined;
-  if(b.analysis && b.analysis.score>=rule.threshold)return b.analysis.kind;
 }
 
 export function jumpKind(a:Point,b:Point,meters:number,rule:TravelRule){

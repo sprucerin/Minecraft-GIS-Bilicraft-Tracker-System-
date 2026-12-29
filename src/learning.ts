@@ -7,14 +7,13 @@ export const featureLabels={
   before:"前段速度",after:"后段速度",turnIn:"起点转角",turnOut:"终点转角",waitIn:"起点停留",waitOut:"终点停留",
   gateA:"起点距星门",gateB:"终点距星门",same:"同一星门",zoneA:"起点在传送区",zoneB:"终点在传送区",
   backD:"返回距离",backT:"返回间隔",backRank:"候选顺序",backScore:"历史分数",backFit:"返回匹配强度",
-  linked:"铁路连通",alignment:"铁路位置与走向",route:"轨道距离",trainSpeed:"沿轨所需速度",
   speed:"速度得分",displacement:"位移得分",spike:"突增得分",turn:"转向得分",gate:"星门强度",
-  zone:"区域强度",back:"返回强度",rail:"铁路抵扣",continuous:"连续抵扣"
+  zone:"区域强度",back:"返回强度",continuous:"连续抵扣"
 };
 export type FeatureKey=keyof typeof featureLabels;
 export type Features=Record<FeatureKey,number>;
 export const featureKeys=Object.keys(featureLabels) as FeatureKey[];
-export const weights={speed:"速度",displacement:"位移",spike:"突增",turn:"转向",gate:"星门",zone:"传送区",back:"返回",rail:"铁路",continuous:"连续性"};
+export const weights={speed:"速度",displacement:"位移",spike:"突增",turn:"转向",gate:"星门",zone:"传送区",back:"返回",continuous:"连续性"};
 export type Weight=keyof typeof weights;
 export const modes={manual:"手动规则",tuned:"规则自动优化",tree:"LightGBM"};
 export type Mode=keyof typeof modes;

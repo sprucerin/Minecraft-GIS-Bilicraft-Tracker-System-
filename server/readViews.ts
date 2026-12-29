@@ -4,7 +4,9 @@ import type {TravelRule} from "../src/travel.ts";
 import type {Store} from "./store.ts";
 import type {monitor} from "./performance.ts";
 import {activity,range,statistics,trajectory} from "./queries.ts";
-import {sessionsIn} from "./statistics.ts";
+import {maxRideGap} from "../src/ride.ts";
+import {sessionsIn,type StatisticsReader} from "./statistics.ts";
+import {railStats,teleportStats} from "./travelStats.ts";
 
 type Audience="visitor"|"admin";
 type Monitor=ReturnType<typeof monitor>;
@@ -21,7 +23,7 @@ function digest(value:unknown){
 // Keep private model and catalogue identifiers out of visitor responses.
 export function ruleKey(store:Store,role:Audience,rule?:TravelRule){
   const profile=typeof rule==="object"?[rule.speed,rule.threshold,rule.radius,rule.catalog?.id,
-    rule.displacement,rule.back,!!rule.zones,rule.rail?.id,rule.model?.run.id,rule.model?.mode]:rule;
+    rule.displacement,rule.back,!!rule.zones,rule.model?.run.id,rule.model?.mode]:rule;
   return digest([role,store.snapshotId,store.generation,store.settingsRevision,profile]);
 }
 
@@ -34,12 +36,21 @@ export function replayPacket(store:Store,name:string,q:Request["query"],rule:Tra
   }
   const [from,to]=range(q);
   const first=store.sql("SELECT id FROM points WHERE name=? ORDER BY timestamp,id LIMIT 1").get(name)?.id;
-  const scope=digest([ruleKey(store,role,rule),name,first]);
-  const version=digest(store.find(name));
+  const scope=digest([ruleKey(store,role,rule),name,first,"ride-lookahead-v2"]);
+  const lastRide=store.sql(`SELECT at,json_extract(sample,'$.end') AS exit FROM rail_fixes
+    WHERE pointId=(SELECT id FROM points WHERE name=? ORDER BY timestamp DESC,id DESC LIMIT 1)
+    ORDER BY at DESC LIMIT 1`).get(name);
+  const version=digest([store.find(name),lastRide]);
   // scoreStream looks ahead three moves. Re-send four points including the
   // mutable stay, and all ties at the cut, with full scoring context.
   const tail=store.sql("SELECT timestamp FROM points WHERE name=? AND timestamp<=? ORDER BY timestamp DESC,id DESC LIMIT 4").all(name,to);
-  const cut=Number(tail.at(-1)?.timestamp??0);
+  let cut=Number(tail.at(-1)?.timestamp??0);
+  // A later train sample can settle earlier legs inside the ride gap.
+  if(tail.length && store.sql("SELECT 1 FROM rail_fixes LIMIT 1").get()){
+    const through=Number(tail[0].timestamp)-maxRideGap;
+    const context=store.sql("SELECT timestamp FROM points WHERE name=? AND timestamp<=? ORDER BY timestamp DESC,id DESC LIMIT 4").all(name,through);
+    cut=Math.min(cut,Number(context.at(-1)?.timestamp??0));
+  }
   const cursor=JSON.stringify([scope,version,from,to,cut]);
   if(q.cursor===cursor)return {cursor,from,to,unchanged:true,trajectory:[],sessions:[]};
   let patchFrom:number|undefined;
@@ -81,21 +92,29 @@ function replayRanking(store:Store,profile:string,rule:TravelRule|undefined,sinc
   return {distances,partial:!!delta,cursor:profile,revision};
 }
 
+export function summary(s:StatisticsReader,kind:string,q:Request["query"],role:Audience,rule?:TravelRule){
+  if(kind==="/api/statistics/rail")return railStats(s,...range(q));
+  if(kind==="/api/statistics/teleports")return teleportStats(s,...range(q),rule);
+  if(kind==="/api/statistics/activity"){
+    const data=activity(s,q,rule);
+    return role==="visitor" && "sessions" in data?{sessions:data.sessions,activity:data.activity}:data;
+  }
+  return statistics(s,q,rule);
+}
+
 export function readStats(store:Store,stats:Monitor,role:Audience,req:Request,res:Response,rule?:TravelRule){
-  const kind=req.route.path as string;
-  const q=req.query;
+  const kind=req.route.path as string,q=req.query;
   const profile=ruleKey(store,role,rule);
-  // Serialize only after audience filtering, and never cache a failed read.
-  const key=JSON.stringify([kind,profile,store.playersRevision,Object.keys(q).sort().map(k=>[k,q[k]])]);
-  if(kind==="/api/statistics/replay"){
-    // The picker already has the roster. Compute only corrected distances for
-    // names changed since the previous reading, using the exact ranking rule.
-    const since=q.cursor===profile?Number(q.since):NaN;
-    stats.cachedJSON(res,key,"回放玩家里程",()=>replayRanking(store,profile,rule,since));
-  }else if(kind==="/api/statistics/activity"){
-    stats.cachedJSON(res,key,"活动统计",()=>{
-      const data=activity(store,q,rule);
-      return role==="visitor" && "sessions" in data?{sessions:data.sessions,activity:data.activity}:data;
-    });
-  }else stats.cachedJSON(res,key,"时段统计",()=>statistics(store,q,rule));
+  const replay=kind==="/api/statistics/replay",rail=kind==="/api/statistics/rail";
+  const name=rail?"铁路统计":kind==="/api/statistics/teleports"?"传送统计":
+    replay?"回放玩家里程":kind==="/api/statistics/activity"?"活动统计":"时段统计";
+  const {snapshotId,cfg,playersRevision:revision,generation,sourceStale,settingsRevision}=store;
+  const key=JSON.stringify([kind,profile,rail?store.revision:revision,sourceStale,Object.keys(q).sort().map(k=>[k,q[k]])]);
+  const since=q.cursor===profile?Number(q.since):NaN;
+  if(store.pointCount>=25000){
+    const changed=replay?store.changedPlayers(since,generation):undefined;
+    return stats.cachedStatistics(res,key,name,{kind,q,role,rule,profile,snapshotId,cfg,generation,
+      revision,settingsRevision,sourceStale,changed:changed && [...changed]});
+  }
+  stats.cachedJSON(res,key,name,()=>replay?replayRanking(store,profile,rule,since):summary(store,kind,q,role,rule));
 }

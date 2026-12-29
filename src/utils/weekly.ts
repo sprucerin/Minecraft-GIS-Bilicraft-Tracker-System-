@@ -1,10 +1,11 @@
 import {offsetMs,systemZone} from "./timeZone.ts";
 import type {OnlineSession} from "../types.ts";
+import {observedParts} from "../sessionTime.ts";
 
 export function personalSteps(sessions:OnlineSession[]) {
   const edges:[number,number][]=[];
   for(const s of sessions){
-    edges.push([s.startTime,1],[s.startTime+Math.round(s.durationSeconds*1000),-1]);
+    for(const [a,b] of observedParts(s))edges.push([a,1],[b,-1]);
   }
   let n=0;
   return edges.sort((a,b)=>a[0]-b[0]).map(([t,d]):[number,number]=>[t,(n+=d)>0?1:0]);

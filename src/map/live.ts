@@ -1,11 +1,12 @@
 import TileLayer from "ol/layer/Tile.js";
 import ImageTile from "ol/source/ImageTile.js";
-import { equals, getArea, getIntersection, getWidth, intersects, type Extent } from "ol/extent.js";
+import { equals, getArea, getIntersection, getWidth, type Extent } from "ol/extent.js";
 import type { TileCoord } from "ol/tilecoord.js";
 import type { MapSource } from "../mapSource.ts";
 import { minecraft, toExtent, worldBounds, type Bounds } from "./coordinates.ts";
-import { sourceGrid, tileURL } from "./tileGrid.ts";
-import { fetchTile, TileMissing, TileOffline, TilePause } from "./basemap.ts";
+import { sourceGrid, tileRequest } from "./tileGrid.ts";
+import { fetchTile, TileMissing, TileOffline, TilePause } from "./tileLoader.ts";
+import {allowDirect} from "./railLink.ts";
 import { surface } from "./raster.ts";
 
 class LiveSource extends ImageTile {
@@ -25,7 +26,7 @@ export function coverage(provider: Pick<Provider,"spec"|"grid">, area: Extent, r
   for (let x=range.minX; x<=range.maxX; x++) {
     for (let y=range.minY; y<=range.maxY; y++) tiles.push([z,x,y]);
   }
-  return tiles.map(tile => ({url:tileURL(spec,tile), extent:grid.getTileCoordExtent(tile)}));
+  return tiles.map(tile => ({...tileRequest(spec,tile), extent:grid.getTileCoordExtent(tile)}));
 }
 
 function draw(context: CanvasRenderingContext2D, area: Extent, part: Extent, image: CanvasImageSource) {
@@ -41,30 +42,45 @@ export function liveBasemap(sources: MapSource[], expired: () => void, forVideo 
   const {tileSize,world} = primary.spec;
   const grid = primary.grid;
   const extent = toExtent(bounds ?? worldBounds(world));
-  const covered = (area:Extent) => forVideo ? getArea(getIntersection(area,extent))>0 : intersects(area,extent);
+  const covered = (area:Extent) => getArea(getIntersection(area,extent))>0;
   const stop = new AbortController();
   const minimum = grid.getResolution(grid.getMaxZoom());
   const gap = document.createElement("canvas");
   gap.width = gap.height = 1;
 
+  let preferRailUntil = 0;
   async function read(tile: TileCoord, remaining: number, signal: AbortSignal): Promise<HTMLCanvasElement | undefined> {
     const area = grid.getTileCoordExtent(tile);
     if (!covered(area)) return;
     const resolution = grid.getResolution(tile[0]);
     const overview = (p: Provider) => resolution > 2 ** (p.spec.nativeDepth ?? p.spec.maxDepth) / p.spec.scale;
-    // Railway proxies often publish extra overviews which the original flat
-    // service does not have. Try those first, then the original source.
+    // Prefer the public pyramid at regional zooms, never enlarge it over a
+    // sharper Dynmap level. Detailed prints and videos keep Dynmap priority.
+    const preferRail = !forVideo && allowDirect() && (resolution >= 4 || preferRailUntil > Date.now());
+    const priority = (p: Provider) => preferRail && !!p.spec.direct && resolution <= 2**p.spec.maxDepth/p.spec.scale;
     const candidates = [...providers].sort((a,b) =>
       Number(overview(a))-Number(overview(b)) ||
-      Number(resolution*a.spec.scale < 1)-Number(resolution*b.spec.scale < 1));
+      Number(resolution*a.spec.scale < 1)-Number(resolution*b.spec.scale < 1) ||
+      Number(priority(b))-Number(priority(a)));
     let transient = false;
-    for (const p of candidates) {
+    let partial: HTMLCanvasElement | undefined;
+    const visible = getIntersection(area,extent);
+    async function attempt(p: Provider, signal: AbortSignal) {
       signal.throwIfAborted();
-      if (p.retry > Date.now()) { transient = true; continue; }
+      if (p.retry > Date.now()) { transient = true; return; }
       let ctx: CanvasRenderingContext2D | undefined;
+      let clipped = false;
       try {
         for (const cell of coverage(p,area,resolution)) {
-          const { bitmap } = await fetchTile(cell.url,signal);
+          if (!getArea(getIntersection(cell.extent,visible))) continue;
+          // A railway edge may cut through the middle of a Dynmap cell. Keep
+          // its published portion for display if no complete source is usable.
+          const result = await fetchTile(cell,signal).catch(error => {
+            if (!forVideo && p.spec.direct && error instanceof TileMissing) return;
+            throw error;
+          });
+          if (!result) { clipped = true; continue; }
+          const {bitmap} = result;
           try {
             if (equals(area,cell.extent) && bitmap.width === tileSize) {
               const canvas = document.createElement("canvas");
@@ -78,7 +94,8 @@ export function liveBasemap(sources: MapSource[], expired: () => void, forVideo 
             draw(ctx,area,cell.extent,bitmap);
           } finally { bitmap.close(); }
         }
-        if (ctx) return ctx.canvas;
+        if (ctx && !clipped) return ctx.canvas;
+        if (ctx) partial = ctx.canvas;
       } catch (e) {
         signal.throwIfAborted();
         if (e instanceof TileOffline || e instanceof TilePause) p.retry = Date.now()+10000;
@@ -86,6 +103,39 @@ export function liveBasemap(sources: MapSource[], expired: () => void, forVideo 
         if (!(e instanceof TileMissing)) transient = true;
       }
     }
+    const [first,second] = candidates;
+    // A cold Dynmap request may be queued behind other viewers. Give it a
+    // head start, then accept the first usable image. Never race on cache hits,
+    // start a speculative Dynmap fetch, or fan out on a single missing image.
+    if (!forVideo && first.spec.kind === "dynmap" && second?.spec.direct && allowDirect()) {
+      const stopAttempt = new AbortController();
+      const scoped = AbortSignal.any([signal,stopAttempt.signal]);
+      const primary = attempt(first,scoped);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const slow = new Promise<"slow">(resolve => { timer = setTimeout(()=>resolve("slow"),1800); });
+        const early = await Promise.race([primary,slow]);
+        if (early === "slow") {
+          preferRailUntil = Date.now()+15000;
+          const backup = attempt(second,scoped);
+          const image = await Promise.race([primary,backup]) ?? await primary ?? await backup;
+          if (image) return image;
+        } else {
+          if (early) return early;
+          const image = await attempt(second,scoped);
+          if (image) return image;
+        }
+      } finally {
+        clearTimeout(timer);
+        stopAttempt.abort();
+      }
+    } else {
+      for (const p of candidates) {
+        const image = await attempt(p,signal);
+        if (image) return image;
+      }
+    }
+    if (partial) return partial;
     // Never fan out on rate limits or connection errors. Only fill the first
     // two missing overview levels, not arbitrary holes at street scale.
     if (transient) throw Error("底图服务暂时不可用");

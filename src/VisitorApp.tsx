@@ -7,7 +7,7 @@ import type { ReplayLink, ViewState } from "./components/common";
 import { useSnapshot } from "./useSnapshot";
 import { viewerZone } from "./utils/api";
 import type { VisitorSummary } from "./visitor";
-import { sensitivityThreshold } from "./travel";
+import { defaultThreshold } from "./travel";
 import logo from "./gis.svg";
 
 const tabs = [["heatmap", "热力图", Map], ["trajectory", "轨迹回放", Route], ["stats", "玩家统计", Users]] as const;
@@ -17,14 +17,8 @@ export default function VisitorApp() {
   const [redirect, setRedirect] = useState<ReplayLink | null>(null);
   const [notice, notify] = useState("");
   const { data, offline, busy, manual, refresh } = useSnapshot<VisitorSummary>("public/status", notify);
-  // An override lives in this tab only. Neither replay nor statistics requests
-  // carry it. The user can go back to following the server's default at any time.
-  const [override, level] = useState<number>();
-  const sensitivity = override ?? data?.defaultSensitivity ?? 50;
-  const travel = useMemo(() => ({
-    query: "", replayQuery: "", loading: false, sensitivity, level, customized: override !== undefined,
-    rule: { speed: 0, threshold: sensitivityThreshold(sensitivity) }
-  }), [sensitivity, override]);
+  const threshold=data?.jumpThreshold ?? defaultThreshold;
+  const travel=useMemo(()=>({query:"",replayQuery:"",loading:false,rule:{speed:0,threshold}}),[threshold]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => notify(""), 8000);
@@ -32,6 +26,11 @@ export default function VisitorApp() {
   }, [notice]);
   if (!data) return <div className="veil">{offline ? "无法连接地图服务" : "正在加载地图…"}
     {offline && <button onClick={refresh}>重新连接</button>}</div>;
+  const {feed,currentOnlineCount}=data.status;
+  const stale=feed?.state==="lost" || feed?.state==="delayed";
+  const age=feed?.ageSec==null?"尚无成功采集":feed.ageSec<60?feed.ageSec+" 秒前更新":Math.floor(feed.ageSec/60)+" 分钟前更新";
+  const label=offline?"连接中断":feed?.state==="paused"?"采集已暂停":feed?.state==="starting"?"正在连接":
+    stale?(feed.state==="lost"?"数据源异常":"数据延迟"):currentOnlineCount+" 在线";
   const app: ViewState = {
     ...data, travel, timeZone: viewerZone(), manual, refresh, notify,
     go(next, name, world, range) {
@@ -48,8 +47,9 @@ export default function VisitorApp() {
           <Icon />{title}
         </button>)}</nav>
       <div className="system">
-        <span className={offline ? "error" : "visitorOnline"}><Users />
-          {offline ? "连接中断" : data.status.currentOnlineCount + " 在线"}</span>
+        <span className={offline ? "error" : stale?"visitorStale":"visitorOnline"}
+          title={label+" · "+age+(stale?"，在线状态和位置为最后一次记录":"")}><Users />
+          {label}{stale && <small>{age} · 显示上次记录</small>}</span>
         <button aria-label="刷新状态" title="刷新状态与玩家列表" className="icon" disabled={busy} onClick={refresh}>
           <RefreshCw className={busy ? "spin" : ""} />
         </button>

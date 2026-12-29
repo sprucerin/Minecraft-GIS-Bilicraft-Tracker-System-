@@ -18,6 +18,11 @@ if not exist "dist\server.cjs" (
   pause
   exit /b 1
 )
+if not exist "dist\statistics-worker.cjs" (
+  echo Missing statistics worker. Please rebuild or extract the full ZIP file.
+  pause
+  exit /b 1
+)
 echo Open the local URL printed below in your browser. Press Ctrl+C to stop.
 node dist\server.cjs
 if errorlevel 1 pause

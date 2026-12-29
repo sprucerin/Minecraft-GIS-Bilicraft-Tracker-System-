@@ -56,10 +56,16 @@ export function rangeInZone(r:Range,zone=displayZone()):Range {
   return {kind:r.kind,zone,start:start.value,end:end.value,startLater:start.later,endLater:end.later};
 }
 
-export function atInstant(r: Range, which: "start" | "end", time: number): Range {
-  const zone=displayZone();
+export function atInstant(r: Range, which: "start" | "end", time: number, zone=displayZone()): Range {
   const {value,later}=clockFields(time,zone);
   return {...rangeInZone(r,zone),[which]:value,[which+"Later"]:later};
+}
+
+// Capture both endpoints at once when entering the custom picker, even if the
+// page has been open for hours. Explicit selections keep their own endpoints.
+export function customRange(from=Date.now(),to=from,zone=displayZone()):Range {
+  const start=clockFields(from,zone),end=from===to?start:clockFields(to,zone);
+  return {kind:"custom",zone,start:start.value,startLater:start.later,end:end.value,endLater:end.later};
 }
 
 export function initialRange(kind: "24h" | "7d" = "24h"): Range {

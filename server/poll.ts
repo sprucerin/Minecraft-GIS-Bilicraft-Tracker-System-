@@ -1,4 +1,7 @@
 import { playerURL } from "./addresses.ts";
+import { RideMonitor } from "./rideMonitor.ts";
+import type { Remote } from "./remote.ts";
+import {classify,httpFailure,retryDelay,SourceMetrics} from "./sourceMetrics.ts";
 import type { Store, Observation } from "./store.ts";
 import { normalizeUUID } from "../src/shared.ts";
 import { label, object, number } from "./validation.ts";
@@ -30,6 +33,7 @@ export function observations(data: unknown, now: number): Observation[] {
 }
 
 export class Poller {
+  readonly rides: RideMonitor;
   store: Store;
   controller?: AbortController;
   timer?: NodeJS.Timeout;
@@ -39,24 +43,55 @@ export class Poller {
   readonly outcomes:boolean[]=[];
   failures = 0;
   errorMessage = "";
-  constructor(store: Store) {
-    this.store = store;
+  readonly metrics:SourceMetrics;
+  private lastSource="";
+  private nextAttempt=0;
+  feed():NonNullable<ServerStatus["feed"]>{
+    const ageSec=this.lastPollTime===null?null:Math.max(0,Math.floor((Date.now()-this.lastPollTime)/1000));
+    const state=!this.store.cfg.autoTrack?"paused":this.failures>=3?"lost":
+      this.failures || (ageSec!==null && ageSec>this.store.cfg.pollIntervalSec+12)?"delayed":
+      ageSec===null?"starting":"ok";
+    return {state,ageSec};
   }
-  cancel() {
+  constructor(store: Store,remote?:Remote) {
+    this.store = store;
+    this.rides=new RideMonitor(store,remote);
+    this.metrics=remote?.metrics??new SourceMetrics();
+  }
+  cancel(keepFailure=false) {
     clearTimeout(this.timer);
     this.controller?.abort();
     this.controller = undefined;
+    this.rides.cancel();
+    if(keepFailure && this.failures)return;
     this.failures = 0;
     this.lastPollStatus = "idle";
+    this.store.sourceStale=false;
+    this.nextAttempt=0;
+    this.metrics.finishIncident();
     this.errorMessage = "";
   }
   start() {
-    this.cancel();
-    if (this.store.cfg.autoTrack) void this.run();
+    this.cancel(this.store.cfg.autoTrack && this.store.cfg.targetUrl===this.lastSource);
+    if (!this.store.cfg.autoTrack)return;
+    this.rides.start();
+    const remaining=this.nextAttempt-Date.now();
+    if(remaining>0)this.timer=setTimeout(()=>void this.run(),remaining);
+    else void this.run();
   }
   async run() {
+    if(this.controller)return;
+    this.rides.start();
+    clearTimeout(this.timer);
     const controller = this.controller = new AbortController();
     const cfg = this.store.cfg;
+    if(this.lastSource!==cfg.targetUrl){
+      this.lastSource=cfg.targetUrl;
+      this.lastPollTime=null;
+    }
+    const start=performance.now();
+    let writing=false;
+    let retryAfter=0;
     try {
       const response = await fetch(playerURL(cfg.targetUrl), {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
@@ -66,11 +101,19 @@ export class Poller {
         },
         redirect: "error"
       });
-      if (!response.ok) throw Error("Dynmap HTTP " + response.status);
+      if (!response.ok){
+        retryAfter=retryDelay(response);
+        await response.body?.cancel();
+        throw httpFailure(response.status);
+      }
       const data = await response.json();
       if (controller.signal.aborted) return;
       const now = Date.now();
-      this.store.poll(observations(data, now));
+      const samples=observations(data,now);
+      writing=true;
+      this.store.poll(samples,this.failures>0 || this.store.sourceStale);
+      this.store.sourceStale=false;
+      this.metrics.record("poll",start);
       this.lastPollTime = now;
       this.failures = 0;
       this.lastPollStatus = "ok";
@@ -78,13 +121,14 @@ export class Poller {
     } catch (err) {
       if (controller.signal.aborted) return;
       this.failures++;
+      this.store.sourceStale=true;
+      this.metrics.record("poll",start,writing?"local":classify(err),(err as {statusCode?:number})?.statusCode);
       this.lastPollStatus = this.failures >= 3 ? "error" : "warning";
       this.errorMessage = err instanceof Error ? err.message : "采集失败";
       if (this.failures === 3) {
         try {
           this.store.tx(() => {
-            this.store.stopAll();
-            this.store.log("system", "连接中断，已结束本次采集区间");
+            this.store.log("system", "采集连接中断，玩家状态暂时未知。恢复后按实际记录衔接。");
           });
         } catch (e) {
           console.error(e);
@@ -95,7 +139,11 @@ export class Poller {
         this.pollCount++;
         this.outcomes.push(this.lastPollStatus==="ok");
         if(this.outcomes.length>100)this.outcomes.shift();
-        this.timer = setTimeout(() => void this.run(), cfg.pollIntervalSec * 1000);
+        this.controller=undefined;
+        const normal=cfg.pollIntervalSec*1000;
+        const delay=Math.max(normal,retryAfter,Math.min(60000,normal*2**Math.min(6,Math.max(0,this.failures-1))));
+        this.nextAttempt=this.failures?Date.now()+delay:0;
+        this.timer = setTimeout(() => void this.run(), delay);
       }
     }
   }

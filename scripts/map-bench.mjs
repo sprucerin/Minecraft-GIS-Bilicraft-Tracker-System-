@@ -9,6 +9,7 @@ import {once} from "node:events";
 import assert from "node:assert/strict";
 import {createApp} from "../server/app.ts";
 import {settings} from "../server/validation.ts";
+import {railwayTileOrigin} from "../src/mapSource.ts";
 
 const {DYNMAP_URL:targetUrl, RAILWAY_URL:railwayUrl, CHROME_PATH:executablePath} = process.env;
 assert.ok(targetUrl && railwayUrl,"Set DYNMAP_URL and RAILWAY_URL to run the real-source benchmark");
@@ -29,18 +30,21 @@ try {
   page=await browser.newPage({timezoneId:"Europe/Berlin",viewport:{width:1366,height:850},deviceScaleFactor:1});
   page.setDefaultTimeout(25000);
   const errors=[],pending=new Set();
-  let requests=0,native=0,heat=0,last=0,live=0;
+  let requests=0,direct=0,native=0,heat=0,last=0,live=0;
   const responses=[];
+  const isTile=u=>u.startsWith(url+"/api/tiles/") || u.startsWith(railwayTileOrigin+"/");
   page.on("response",r=>{
     const path=new URL(r.url()).pathname;
-    if(path.startsWith("/api/tiles/"))responses.push({path,status:r.status()});
+    if(isTile(r.url()))responses.push({path,status:r.status(),proxy:r.url().startsWith(url+"/")});
     if(path==="/api/heatmap/live")live++;
   });
   page.on("pageerror",e=>{errors.push(e.message);console.error("Page error",e.message)});
   page.on("request",r=>{
     const path=new URL(r.url()).pathname;
-    if(path.startsWith("/api/tiles/")){
-      requests++; if(path.split("/")[4]==="0")native++;
+    if(isTile(r.url())){
+      requests++;
+      if(r.url().startsWith(railwayTileOrigin+"/"))direct++;
+      else if(path.split("/")[4]==="0")native++;
       pending.add(r);
       last=Date.now();
     }
@@ -108,16 +112,16 @@ try {
   assert.equal(await page.getByLabel("侧栏搜索").count(),0);
   await page.getByRole("searchbox",{name:"地图搜索"}).waitFor();
   await tiles.first().waitFor();
-  await page.waitForResponse(r=>r.url().includes("/api/tiles/") && r.status()===200,{timeout:10000}).catch(()=>{});
+  if(!responses.some(r=>r.status===200))await page.waitForResponse(r=>isTile(r.url()) && r.status()===200,{timeout:10000}).catch(()=>{});
   await idle();
   assert.ok(requests>0);
   await checkPixels();
-  console.log("Overview",{ms:last-start,requests,cache:await metric()});
+  console.log("Overview",{ms:last-start,requests,direct,cache:await metric()});
   const sidebar=page.locator("aside:visible");
   const checkboxes=sidebar.getByRole("checkbox");
   const readLayerToggles=()=>checkboxes.evaluateAll(list=>list.map(el=>[el.labels[0].innerText,el.checked]));
   const initial=await readLayerToggles();
-  assert.deepEqual(initial.map(v=>v[0]),["坐标网格","在线玩家雷达","地标与星门","铁路与站名"]);
+  assert.deepEqual(initial.map(v=>v[0]),["允许铁路底图直连","坐标网格","在线玩家雷达","地标与星门","铁路与站名"]);
   await help("地图图层");
   for(const [name] of initial)await help(name);
   assert.deepEqual(await readLayerToggles(),initial);
@@ -319,7 +323,7 @@ try {
   await idle();
   await checkPixels();
   const cells=responses.slice(firstVoid);
-  const gaps=cells.filter(r=>r.status===204);
+  const gaps=cells.filter(r=>r.status===204 || r.status===404);
   const overview=cells.filter(r=>r.path.endsWith("/6/131/128") || r.path.endsWith("/6/3/0") || r.path.endsWith("/5/6/0"));
   console.log("HyperionVoid missing and fallback",gaps.length,overview);
   assert.ok(cells.some(r=>r.status===200));
@@ -389,6 +393,7 @@ try {
   if(hasHeat){
     assert.equal(new URL((await statsReq).url()).searchParams.get("timeZone"),"Asia/Shanghai");
     await help("每日累计在线时长");
+    await button("玩家列表").click();
     await page.locator(".playersTable .link").first().click();
     await help("上线时段");
     await button("关闭").click();
@@ -445,7 +450,7 @@ try {
   }
   assert.equal(heat,before+(hasHeat?3:0));
   assert.deepEqual(errors,[]);
-  const sample=responses.find(r=>r.status===200);
+  const sample=responses.find(r=>r.proxy && r.status===200);
   if(sample){
     const lastCache=await metric();
     const r=await fetch(url+sample.path);

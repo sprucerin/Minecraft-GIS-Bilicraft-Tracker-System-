@@ -29,7 +29,7 @@ export function registerLearning(app:Express,route:Route,store:Store,file:string
     const p=run.profile;
     return read({teleportSpeed:String(p.speed),threshold:String(p.threshold),
       displacement:p.displacement===null?undefined:String(p.displacement),
-      zones:p.zones?"1":undefined,back:String(p.back),railId:req.query.railId,
+      zones:p.zones?"1":undefined,back:String(p.back),
       gateRadius:req.query.gateId?String(p.radius):undefined,gateId:req.query.gateId})!;
   };
   app.get("/api/learning",route((_,res)=>{

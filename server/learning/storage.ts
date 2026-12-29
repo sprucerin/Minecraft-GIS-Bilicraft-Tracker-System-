@@ -5,17 +5,17 @@ import {featureKeys,modes,weights,type Active,type Summary,type TrainingRun,type
 import type {Store} from "../store.ts";
 import {number,time,object} from "../validation.ts";
 import type {Mark} from "./samples.ts";
-import type {Deployed} from "./predict.ts";
+import {currentImportance,legacyWidth,type Deployed} from "./predict.ts";
 
 function check(ok:unknown):asserts ok{
   if(!ok)throw Error("标注或模型数据无效，未应用更改");
 }
 const key=(x:unknown)=>typeof x==="string" && /^[a-f0-9]{64}$/.test(x);
-function tree(x:Tree,depth=0){
+function tree(x:Tree,width:number,depth=0){
   if(typeof x==="number"){number(x,-1000,1000);return}
   check(depth<4 && Array.isArray(x) && x.length===5);
-  number(x[0],0,featureKeys.length-1,true);number(x[1],-1e18,1e18);number(x[2],0,1);
-  tree(x[3],depth+1);tree(x[4],depth+1);
+  number(x[0],0,width-1,true);number(x[1],-1e18,1e18);number(x[2],0,1);
+  tree(x[3],width,depth+1);tree(x[4],width,depth+1);
 }
 
 // Only bounded, declarative numeric trees can be loaded. Never import pickle,
@@ -26,8 +26,8 @@ export function validateRun(input:unknown):TrainingRun{
   time(r.date);
   for(const n of [r.train,r.count,r.groups,r.missing])number(n,0,1e8,true);
   check(Array.isArray(r.trees) && r.trees.length>0 && r.trees.length<=64);
-  for(const value of r.trees)tree(value);
-  check(Array.isArray(r.importance) && r.importance.length===featureKeys.length);
+  check(Array.isArray(r.importance) && [legacyWidth,featureKeys.length].includes(r.importance.length));
+  for(const value of r.trees)tree(value,r.importance.length);
   for(const n of r.importance)number(n,0,1e20);
   const p=r.profile,t=r.tuning;
   number(p.speed,.01,3e7);number(p.back);number(p.threshold,30,80,true);
@@ -122,7 +122,7 @@ export class Library{
     const {mode,run}=this.deployed;
     return {mode,id:run.id,threshold:run.results[mode].threshold,profile:run.profile};
   }
-  summaries():Summary[]{return this.runs.map(({trees,...rest})=>rest)}
+  summaries():Summary[]{return this.runs.map(({trees,importance,...rest})=>({...rest,importance:currentImportance(importance)}))}
   archive():Archive|undefined{
     if(!this.marks.size && !this.runs.length)return;
     return {version:1,marks:[...this.marks.values()],runs:this.runs.slice(),

@@ -20,7 +20,7 @@ function windowFor(q: Request["query"]) {
     where: [label(q.world), from, to, AFK_MS] as const
   };
 }
-const filter = "world=? AND endTime>=? AND timestamp<=? AND endTime-timestamp<?";
+const filter = "world=? AND endTime>=? AND timestamp<=? AND endTime-timestamp<? AND id NOT IN (SELECT pointId FROM clipped_idle)";
 const rect = "x BETWEEN ? AND ? AND z BETWEEN ? AND ?";
 
 // Only the data needed by one finished picture and its hover labels crosses

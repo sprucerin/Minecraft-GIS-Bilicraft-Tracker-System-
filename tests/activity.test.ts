@@ -5,7 +5,7 @@ import { calendar } from "../server/calendar.ts";
 import { personalActivity, serverActivity } from "../server/activity.ts";
 import {civilDate, dayBounds} from "../src/utils/timeZone.ts";
 import {weekly} from "../src/utils/weekly.ts";
-import { rangeInZone, atInstant, initialRange, instant, localTimes, query, viewerZone } from "../src/utils/api.ts";
+import { customRange,rangeTime,rangeInZone, atInstant, initialRange, instant, localTimes, query, viewerZone } from "../src/utils/api.ts";
 import { playerColumns, sortPlayers } from "../src/utils/playerUtils.ts";
 import type { PlayerSortOption } from "../src/types.ts";
 
@@ -31,6 +31,12 @@ test("repeated clock times keep both instants and spring-forward input cannot si
     const t = Date.parse("2026-10-25T01:20:12.123Z");
     assert.deepEqual(localTimes("2026-10-25T02:20:12.123"),[t-3600000,t]);
     assert.deepEqual(localTimes("2026-03-29T02:30"),[]);
+    const now=customRange(t);
+    assert.equal(now.start,now.end);
+    assert.equal(rangeTime(now,"start"),t);
+    const earlier=atInstant(now,"start",t-3600000);
+    assert.equal(earlier.start,earlier.end);
+    assert.equal(rangeTime(earlier,"end")-rangeTime(earlier,"start"),3600000);
     const r = atInstant(atInstant({...initialRange(),kind:"custom"},"start",t-3600000),"end",t);
     const q = new URLSearchParams(query(r,"all"));
     assert.equal(q.get("customStartTime"),String(t-3600000));
@@ -89,6 +95,8 @@ test("online timeline, daily work and arrival mileage exclude blocked names and 
   const server = serverActivity(s,0,all,"Asia/Shanghai");
   assert.deepEqual(server.days.map(d=>[d.day,d.onlineMs,d.distance]),[["2026-04-04",80000,0],["2026-04-05",61000,12]]);
   assert.deepEqual(server.timeline,[[midnight-40000,2],[midnight+30001,1],[midnight+31000,1]]);
+  assert.deepEqual(server.presence,[[midnight-40000,2,2],[midnight+20001,2,0],[midnight+30001,1,0],[midnight+31000,1,0]]);
+  assert.deepEqual(serverActivity(s,midnight,midnight+6000,"UTC").presence,[[midnight,2,2],[midnight+6000,2,2]]);
   assert.equal(serverActivity(s,0,all,"UTC").days.length,1);
   const a = personalActivity(s,"A",0,all,"Asia/Shanghai");
   assert.equal(a.activity.arrivals[23],1);
@@ -106,6 +114,43 @@ test("online timeline, daily work and arrival mileage exclude blocked names and 
   assert.equal(incomplete.unallocatedMs,5000);
   assert.deepEqual(incomplete.days,server.days);
   assert.equal(personalActivity(s,"A",0,all,"UTC").activity.unallocatedMs,5000);
+});
+
+test("only the display bridges a short synchronized loss of the same players", t=>{
+  const s=new Store(":memory:");
+  t.after(()=>s.db.close());
+  const sample=(name:string,at:number)=>({name,x:name==="A"?1:at/1000,y:5,z:0,world:"Paralon",timestamp:at,endTime:at});
+  const both=(at:number)=>["A","B"].map(name=>sample(name,at));
+  for(const at of [10000,40000,70000])s.poll(both(at));
+  s.poll([]);
+  for(const at of [120000,150000,180000])s.poll(both(at));
+  const before=s.db.prepare("SELECT total_changes() n").get()!.n;
+  const data=serverActivity(s,10000,185000,"UTC");
+  assert.deepEqual(data.presence,[[10000,2,1],[185000,2,1]]);
+  assert.deepEqual(data.timeline,[[10000,2],[70001,0],[120000,2],[185000,2]]);
+  assert.equal(data.days[0].onlineMs,240000);
+  assert.equal(s.db.prepare("SELECT total_changes() n").get()!.n,before);
+  s.poll([]);
+  s.poll(both(370000));
+  s.poll([]);
+  s.poll(["C","D"].map(name=>sample(name,395000)));
+  const history=serverActivity(s,10000,395000,"UTC").presence;
+  assert.deepEqual(history.filter(([,online])=>!online),[[180001,0,0],[370001,0,0]]);
+});
+
+test("a confirmed feed gap can be bridged for one person, but a relogin or partial loss cannot",t=>{
+  const s=new Store(":memory:");
+  t.after(()=>s.db.close());
+  const a=(at:number,name="A")=>({name,x:1,y:5,z:0,world:"Paralon",timestamp:at,endTime:at});
+  s.poll([a(1000)]);
+  s.poll([a(30000)],true);
+  s.poll([]);
+  s.poll([a(40000),a(40000,"B")]);
+  s.poll([a(50000)]);
+  s.poll([a(60000),a(60000,"B")]);
+  const data=serverActivity(s,1000,60000,"UTC");
+  assert.deepEqual(data.presence,[[1000,1,0],[30001,0,0],[40000,2,0],[40001,1,0],[60000,2,0]]);
+  assert.equal(data.timeline[1][1],0);
 });
 
 test("all player columns order both ways without moving pinned players out of their group", t => {

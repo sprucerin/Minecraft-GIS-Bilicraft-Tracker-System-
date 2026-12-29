@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import type { MonitorSettings } from "../src/types.ts";
-import type { MapSource } from "../src/mapSource.ts";
+import { publicRailTiles, publicRailURL, type MapSource } from "../src/mapSource.ts";
 import { dynRoot, railRoot } from "./addresses.ts";
 import { TileCache, missingTile } from "./tileCache.ts";
-import { json } from "./remote.ts";
+import { Remote } from "./remote.ts";
+import {conditional,validators,type MapStorage} from "./mapStorage.ts";
+import {httpFailure,retryDelay,type SourceMetrics} from "./sourceMetrics.ts";
 import { label, object, number } from "./validation.ts";
 type Provider = {
   spec: MapSource;
@@ -86,8 +88,10 @@ export function railwayProvider(site: string, world: string, raw: unknown): Prov
   const originX = -span / 2 - number(off[0], -3e7, 3e7),
     originZ = -span / 2 - number(off[1], -3e7, 3e7);
   const root = new URL("../../", railRoot(site));
+  const direct = publicRailTiles(template,max);
   return source({
     kind: "railway",
+    ...(direct && {direct}),
     world,
     tileSize,
     scale,
@@ -96,16 +100,26 @@ export function railwayProvider(site: string, world: string, raw: unknown): Prov
     originZ
   }, (depth, col, row) => {
     const zoom = max - depth;
-    if (col < 0 || row < 0 || col >= 2 ** zoom || row >= 2 ** zoom) throw Error("超出铁路地图范围");
+    if (col < 0 || row < 0 || col >= 2 ** zoom || row >= 2 ** zoom) throw missingTile();
+    if (direct) {
+      const url = publicRailURL(direct,depth,col,row);
+      if (!url) throw missingTile();
+      return url;
+    }
     const link = new URL(template.replaceAll("{z}", String(zoom)).replaceAll("{x}", String(col)).replaceAll("{y}", String(row)), root);
-    // Resolve only the configured site's own templates. No arbitrary URL proxy.
+    // Legacy same-site templates are proxy-only, including private deployments.
     if (link.origin !== root.origin || link.username || link.password) throw Error("铁路底图必须来自配置的网站");
     return link.href;
   });
 }
 
 export class Maps {
-  readonly cache = new TileCache();
+  readonly cache:TileCache;
+  readonly remote:Remote;
+  constructor(disk?:MapStorage,metrics?:SourceMetrics){
+    this.remote=new Remote(disk,metrics);
+    this.cache=new TileCache(undefined,undefined,6,disk,this.remote.metrics);
+  }
   private entries = new Map<string, Provider>();
   private sites = "";
   private select(s: Sites) {
@@ -117,46 +131,63 @@ export class Maps {
     }
     return key;
   }
-  async describe(s: Sites, world: string, refresh = false) {
+  async describe(s: Sites, world: string, refresh = false, progressive=false) {
     const key = this.select(s);
     atom(world);
     const jobs: Promise<Provider>[] = [];
-    if (s.targetUrl) jobs.push(json(dynRoot(s.targetUrl) + "standalone/dynmap_config.json", refresh ? 0 : 180000, 10000).then(data => flatProvider(s.targetUrl, world, data)));
-    if (s.railwayUrl) jobs.push(json(railRoot(s.railwayUrl) + "config", refresh ? 0 : 180000, 10000).then(data => railwayProvider(s.railwayUrl, world, data)));
-    const results = await Promise.allSettled(jobs);
+    if (s.targetUrl) jobs.push(this.remote.json(dynRoot(s.targetUrl)+"standalone/dynmap_config.json",
+      refresh?0:900000,10000,"dynmap",v=>{if(!Array.isArray(object(v).worlds))throw Error("Dynmap 配置无效")})
+      .then(data => flatProvider(s.targetUrl, world, data)));
+    if (s.railwayUrl) jobs.push(this.remote.json(railRoot(s.railwayUrl)+"config",refresh?0:900000,10000,"railway",v=>{object(v)})
+      .then(data => railwayProvider(s.railwayUrl, world, data)));
+    const ready:(Provider|undefined)[]=[];
+    let remaining=jobs.length;
+    const complete=Promise.all(jobs.map((job,i)=>job.then(p=>{ready[i]=p},()=>{}).finally(()=>remaining--)));
+    if(progressive && jobs.length>1){
+      await Promise.any(jobs).catch(()=>{});
+      if(remaining){
+        let timer:NodeJS.Timeout|undefined;
+        await Promise.race([complete,new Promise<void>(r=>{timer=setTimeout(r,120)})]);
+        clearTimeout(timer);
+      }
+    }else await complete;
     if (key !== this.sites) throw Error("地图设置已更改");
     const sources: MapSource[] = [];
-    for (const result of results) if (result.status === "fulfilled") {
-      const {
-        spec
-      } = result.value;
+    for (const provider of ready) if (provider) {
+      const { spec } = provider;
       if (this.entries.size >= 128) this.entries.delete(this.entries.keys().next().value!);
-      this.entries.set(spec.key, result.value);
+      this.entries.set(spec.key, provider);
       sources.push(spec);
     }
     const message = sources.length ? "" : jobs.length ? "未取得可用的平面底图，请检查网址或网络" : "请在系统设置填写地图网址";
     return {
       sources,
+      pending:remaining>0,
       message
     };
   }
-  async image(s: Sites, key: string, d: number, x: number, z: number, signal?: AbortSignal,report?:(hit:boolean)=>void) {
+  async image(s: Sites, key: string, d: number, x: number, z: number, signal?: AbortSignal,report?:(hit:boolean,stale:boolean)=>void) {
     this.select(s);
     const p = this.entries.get(key);
     if (!p) throw Object.assign(Error("地图配置已更新，请刷新"), { status: 409 });
     const url = p.url(number(d, 0, p.spec.maxDepth, true), number(x, -1e9, 1e9, true), number(z, -1e9, 1e9, true));
-    return this.cache.get(url, () => this.download(url), signal,report);
+    // Only revalidate visited areas. Reuse an expired image during refresh.
+    const hours=p.spec.kind==="dynmap" ? (d>=5?168:d>=2?72:24) : (d>=5?24:d>=2?12:6);
+    const ttl=hours*3600000;
+    return this.cache.get(url, old=>this.download(url,old),signal,report,p.spec.kind,ttl);
   }
-  private async download(url: string) {
+  private async download(url: string,old?:import("./tileCache.ts").TileImage) {
     const r = await fetch(url, {
       headers: {
+        ...conditional(old),
         Accept: "image/png,image/jpeg,image/webp"
       },
       redirect: "error",
-      signal: AbortSignal.timeout(8500)
-    }).catch(() => {
-      throw Object.assign(Error("地图服务连接失败"), {status:502});
+      signal: AbortSignal.any([this.remote.signal,AbortSignal.timeout(8500)])
+    }).catch(cause => {
+      throw Object.assign(Error("地图服务连接失败",{cause}), {status:502,name:cause.name});
     });
+    if(r.status===304 && old)return old;
     const mime = r.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
     if (r.status === 404 || r.status === 204) {
       await r.body?.cancel();
@@ -164,8 +195,10 @@ export class Maps {
     }
     if (!r.ok || !mime || !["image/png", "image/jpeg", "image/webp"].includes(mime) || !r.body) {
       await r.body?.cancel();
-      if (r.status === 429 || r.status === 503) throw Object.assign(Error("地图服务繁忙，请稍后继续"), {status:r.status});
-      if (r.status >= 500) throw Object.assign(Error("地图服务响应异常"), {status:502});
+      if (!r.ok){
+        throw Object.assign(httpFailure(r.status),{status:r.status===429||r.status===503?r.status:502,
+          retryMs:retryDelay(r)});
+      }
       throw Error("底图不存在或返回了非图片内容");
     }
     const chunks: Buffer[] = [];
@@ -179,6 +212,6 @@ export class Maps {
     const bytes = Buffer.concat(chunks, total);
     // The railway proxy uses HTTP 200 with a transparent 1px image for gaps.
     if (mime === "image/png" && total >= 24 && bytes.readUInt32BE(16) === 1 && bytes.readUInt32BE(20) === 1) throw missingTile();
-    return { mime, bytes };
+    return { mime, bytes,...validators(r) };
   }
 }

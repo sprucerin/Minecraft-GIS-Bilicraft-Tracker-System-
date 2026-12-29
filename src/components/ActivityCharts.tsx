@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Activity, ChevronLeft, ChevronRight } from "lucide-react";
 import { api, errorText, fmt, instant, date, clock } from "../utils/api";
 import type { DayActivity, PersonalActivity, ServerActivity } from "../activity";
+import type {ReportKind,TravelStats} from "../travelStats";
 import type { OnlineSession } from "../types";
 
 import {duration} from "../utils/playerUtils";
@@ -13,12 +14,12 @@ type Details = {sessions: OnlineSession[]; activity: PersonalActivity};
 
 export type ActivityRevision={players:number;rule?:number;manual:number};
 
-export function useActivity<T extends Details | ServerActivity>(period:string,scope:string,zone:string,revision:ActivityRevision,player?:string) {
-  const url = "statistics/activity?" + period + "&timeZone=" + encodeURIComponent(zone)
+export function useActivity<T extends Details | ServerActivity | TravelStats>(period:string,scope:string,zone:string,revision:ActivityRevision,player?:string,report:ReportKind|"activity"="activity") {
+  const url = "statistics/"+report+"?" + period + "&timeZone=" + encodeURIComponent(zone)
     + (player ? "&player=" + encodeURIComponent(player) : "");
   // Rolling start/end timestamps change on every poll. Keep the mounted charts
   // until the new interval arrives, but never mix players or different filters.
-  const key = JSON.stringify([scope,zone,player]);
+  const key = JSON.stringify([report,scope,zone,player]);
   const [result,set] = useState<{key:string;data:T}>();
   const visible=usePageVisible();
   const latest=useRef(revision.players);
@@ -139,9 +140,9 @@ export function PersonalCharts({data,zone,replay,filter,selected}: {data: Detail
   </>;
 }
 
-type Series = {xs: number[]; ys: number[]; labels?: string[]};
-function plot({xs,ys}: Series,step: boolean) {
-  const max = ys.reduce((m,y)=>Math.max(m,y),0);
+type Series = {xs: number[]; ys: number[]; labels?: string[]; idle?:number[]};
+function plot({xs,ys}: Series,step: boolean,ceiling?:number) {
+  const max = ceiling ?? ys.reduce((m,y)=>Math.max(m,y),0);
   const start = xs[0], span = xs.at(-1)!-start;
   const x = (n: number)=>span ? 1000*(n-start)/span : 500;
   const y = (v: number)=>130 - v/(max||1)*124;
@@ -169,31 +170,41 @@ function plot({xs,ys}: Series,step: boolean) {
 
 function Trend({series,title,help,unit,color,step=false}: {series:Series;title:string;help?:string;unit:string;color:string;step?:boolean}) {
   const id = useId();
-  const {xs,ys,labels} = series;
+  const {xs,ys,labels,idle} = series;
   const {path,max,start,span,x,y} = useMemo(()=>plot(series,step),[series,step]);
-  const [focus,inspect] = useState<{index:number;time?:number}>();
-  const at = Math.min(focus?.index ?? ys.length-1,ys.length-1);
-  const timestamp = focus?.time ?? xs[at];
-  function point(e: React.PointerEvent<HTMLDivElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const t = start + span * Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width));
+  const idlePath=useMemo(()=>idle && plot({xs,ys:idle},true,max).path,[xs,idle,max]);
+  const [focus,inspect] = useState<{index:number}|{fraction:number}>();
+  function indexAt(t:number) {
     let a=0, b=xs.length;
     while (b-a>1) {
       const i = (a+b) >>> 1;
       if (xs[i]<=t) a=i; else b=i;
     }
-    inspect(step ? {index:a,time:t} : {index:b<xs.length && xs[b]-t<t-xs[a] ? b : a});
+    return !step && b<xs.length && xs[b]-t<t-xs[a] ? b : a;
+  }
+  // An incoming poll can add or remove past transitions, including the
+  // beginning of a newly confirmed idle interval. Keep the pointer in place.
+  const pointer=focus && "fraction" in focus?start+span*focus.fraction:undefined;
+  const at=pointer!==undefined?indexAt(pointer):focus && "index" in focus?Math.min(focus.index,ys.length-1):ys.length-1;
+  const timestamp=step && pointer!==undefined?pointer:xs[at];
+  function point(e: React.PointerEvent<HTMLDivElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    inspect({fraction:Math.max(0,Math.min(1,(e.clientX-rect.left)/rect.width))});
   }
   const value = (n:number) => unit==="小时" ? duration(n*3600000) : fmt(n)+" "+unit;
   const label = labels?.[at] ?? instant(timestamp);
+  const breakdown=idle?"活跃 "+value(ys[at]-idle[at])+" 挂机 "+value(idle[at]):"";
   const ticks = labels
     ? [...new Set([0,Math.floor((xs.length-1)/2),xs.length-1])].map(i=>({x:x(xs[i]),text:labels[i].slice(5)}))
     : (span?[0,.5,1]:[.5]).map(t=>({x:t*1000,text:span<86400000 ? clock(start+t*span) : date(start+t*span).slice(5,16)}));
   return <section className={"trend"+(step?" presence":"")} style={{"--series":color} as React.CSSProperties}>
     <div className="row between"><h3>{title}{help && <Help label={title}>{help}</Help>}</h3><small>峰值 {value(max)}</small></div>
-    <div className="chartReadout"><b>{value(ys[at])}</b> <small>{label}</small></div>
+    <div className="chartReadout"><b>{idle?"在线 ":""}{value(ys[at])}</b>
+      {idle && <><span>活跃 {value(ys[at]-idle[at])}</span><span className="idleCount">挂机 {value(idle[at])}</span></>}
+      <small>{label}</small>
+    </div>
     <div className="plot" role="slider" aria-label={title} aria-valuemin={0} aria-valuemax={xs.length-1} aria-valuenow={at}
-      aria-valuetext={label+" "+value(ys[at])} tabIndex={0}
+      aria-valuetext={label+" "+value(ys[at])+" "+breakdown} tabIndex={0}
       onPointerMove={point} onPointerDown={point} onPointerLeave={e=>{if(e.pointerType==="mouse") inspect(undefined);}}
       onKeyDown={e=>{
         if (!["ArrowLeft","ArrowRight","Home","End"].includes(e.key)) return;
@@ -205,9 +216,12 @@ function Trend({series,title,help,unit,color,step=false}: {series:Series;title:s
           <stop offset="0%" stopColor={color} stopOpacity=".27"/><stop offset="100%" stopColor={color} stopOpacity=".02"/>
         </linearGradient></defs>
         {span>0 && <path d={path+"V130H0Z"} fill={"url(#"+id+")"} />}
-        <path d={path} vectorEffect="non-scaling-stroke" fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+        <path d={path} vectorEffect="non-scaling-stroke" fill="none" stroke={color} strokeWidth={idle?2.6:2} strokeLinejoin="round" />
+        {idlePath && <path d={idlePath} vectorEffect="non-scaling-stroke" fill="none" stroke="var(--idle)" strokeWidth="1.6" strokeLinejoin="round"/>}
       </svg>
-      <i style={{left:x(timestamp)/10+"%"}}><b style={{top:y(ys[at])*100/130+"%"}} /></i>
+      <i style={{left:x(timestamp)/10+"%"}}><b style={{top:y(ys[at])*100/130+"%"}} />
+        {idle && <b style={{top:y(idle[at])*100/130+"%",background:"var(--idle)"}}/>}
+      </i>
     </div>
     <div className="axis">{ticks.map(t=><span key={t.x} style={{left:t.x/10+"%"}}>{t.text}</span>)}</div>
   </section>;
@@ -217,7 +231,7 @@ function Graphs({data}:{data:ServerActivity}) {
   const series = useMemo(()=>{
     const xs=data.days.map((_,i)=>i), labels=data.days.map(d=>d.day);
     return {
-      presence:{xs:data.timeline.map(t=>t[0]),ys:data.timeline.map(t=>t[1])},
+      presence:{xs:data.presence.map(t=>t[0]),ys:data.presence.map(t=>t[1]),idle:data.presence.map(t=>t[2])},
       hours:{xs,labels,ys:data.days.map(d=>d.onlineMs/3600000)},
       distance:{xs,labels,ys:data.days.map(d=>d.distance)}
     };
@@ -234,8 +248,8 @@ export function ServerTrends({period,scope,zone,revision}:{period:string;scope:s
   return <div className="panel serverTrends">
     <div className="row between"><h2><Activity />全服统计</h2><small>{zone}{!__VISITOR__ && " · 已排除黑名单玩家"}</small></div>
     {error && <p className="warning">{error}</p>}
-    {data ? <Graphs data={data} /> : !error && <p role="status">正在汇总游戏会话…</p>}
-    {data && <WeekGrid from={data.from} to={data.to} timeline={data.timeline} zone={zone}/>}
+    {data ? data.days.length?<Graphs data={data} />:<p>所选时段暂无观测</p> : !error && <p role="status">正在汇总游戏会话…</p>}
+    {!!data?.days.length && <WeekGrid from={data.from} to={data.to} timeline={data.timeline} zone={zone}/>}
     {!!data?.unallocatedMs && <small>历史累计中另有 {duration(data.unallocatedMs)} 缺少游戏会话明细，未计入每日累计在线时长和在线时间轴。</small>}
   </div>;
 }

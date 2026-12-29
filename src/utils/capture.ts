@@ -4,9 +4,10 @@ import type { MapMarkerItem } from "../types";
 import type { MapSource } from "../mapSource";
 import { api } from "./api";
 
-export async function readSources(world: string, signal: AbortSignal, refresh = true) {
-  const config = await api<{ sources: MapSource[]; message: string }>(
-    "basemap?refresh=" + Number(refresh) + "&world=" + encodeURIComponent(world), {signal});
+export async function readSources(world: string, signal: AbortSignal, refresh = false, onPending?:(pending:boolean)=>void) {
+  const config = await api<{ sources: MapSource[]; message: string;pending?:boolean }>(
+    "basemap?refresh=" + Number(refresh) + "&world=" + encodeURIComponent(world)+(onPending?"&progressive=1":""), {signal});
+  onPending?.(!!config.pending);
   if (!config.sources?.length) throw Error(config.message || "底图配置不可用");
   return config.sources;
 }
@@ -21,7 +22,7 @@ export async function readVector(world: string, kind: keyof Vectors, signal: Abo
     if (!Array.isArray(data.features)) throw Error("铁路数据异常");
     return {rail: readRailway(data.features, world,lines,stops,config,systems)};
   }
-  const data = await api<{ markers: MapMarkerItem[] }>("markers?refresh=1&world=" + encodeURIComponent(world), {signal});
+  const data = await api<{ markers: MapMarkerItem[] }>("markers?world=" + encodeURIComponent(world), {signal});
   if (!Array.isArray(data.markers)) throw Error("地标数据异常");
   return {markers:data.markers};
 }

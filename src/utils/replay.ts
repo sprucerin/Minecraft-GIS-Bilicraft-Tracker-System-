@@ -1,5 +1,7 @@
 import {jumpKind,type JumpKind,type TravelRule} from "../travel.ts";
 import type {OnlineSession} from "../types.ts";
+import {sessionEnd} from "../sessionTime.ts";
+import {sameRide} from "./rideReplay.ts";
 import {disconnected, distance, isIdle, type Point} from "../shared.ts";
 import {teleport,metersPerSecond,pathPoint,frame} from "./track.ts";
 import RBush from "ol/structs/RBush.js";
@@ -16,9 +18,9 @@ export function togglePlayer(roster:ReplayPlayer[],name:string) {
 export type RecordSet={name:string; trajectory:Point[]; sessions:OnlineSession[]};
 export type Trail="all"|"past"|"position"|"30"|"60"|"300";
 export const trailOptions:Record<Trail,string>={all:"完整路线",past:"仅已走过",position:"仅显示位置",30:"最近 30 秒",60:"最近 1 分钟",300:"最近 5 分钟"};
-export const eventLabels={move:"活跃",idle:"挂机",off:"离线",jump:"传送",world:"换维度",unknown:"记录缺失"};
+export const eventLabels={move:"活跃",ride:"乘车",idle:"挂机",off:"离线",jump:"传送",world:"换维度",unknown:"记录缺失"};
 export type EventKind=keyof typeof eventLabels;
-export type Span={start:number;end:number;kind:EventKind;world?:string;name:string};
+export type Span={start:number;end:number;kind:EventKind;world?:string;name:string;route?:string};
 
 export function events(record:RecordSet,speed:TravelRule) {
   const {name,trajectory:rows,sessions}=record;
@@ -28,15 +30,16 @@ export function events(record:RecordSet,speed:TravelRule) {
     if(prev && prev.kind===kind && prev.end===start && prev.world===world && kind!=="jump" && kind!=="world")prev.end=end;
     else list.push({start,end,kind,world,name});
   }
-  for(const s of sessions)put(s.startTime,s.startTime+Math.round(s.durationSeconds*1000),"unknown");
+  for(const s of sessions)put(s.startTime,sessionEnd(s),"unknown");
   const flags:Span[]=[];
   for(let i=0;i<rows.length;i++){
     const p=rows[i],a=rows[i-1];
-    if(a && a.sessionStart===p.sessionStart) {
-      if(a.world!==p.world || teleport(a,p,speed)) flags.push({start:p.timestamp,end:p.timestamp,kind:a.world!==p.world?"world":"jump",world:p.world,name});
-      else if(!disconnected(a,p,speed)) put(a.endTime,p.timestamp,"move",p.world);
+    if(a && (a.sessionStart===p.sessionStart || sameRide(a,p))) {
+      if(a.world!==p.world || teleport(a,p,speed)) flags.push({start:p.timestamp,end:p.timestamp,
+        kind:a.world!==p.world?"world":"jump",world:p.world,name,route:a.world===p.world?p.jump?.route??p.analysis?.route:undefined});
+      else if(!disconnected(a,p,speed)) put(a.endTime,p.timestamp,sameRide(a,p)?"ride":"move",p.world);
     }
-    put(p.timestamp,p.endTime,isIdle(p)?"idle":"move",p.world);
+    put(p.timestamp,p.endTime,p.ride?"ride":isIdle(p)?"idle":"move",p.world);
   }
   return [...list,...flags];
 }
@@ -80,7 +83,7 @@ export function jumpIndex(rows:Point[],name:string,rule:TravelRule){
   };
 }
 
-export type Visit=XY & {target?:import("../learning").Target;time:number;y:number;speed:number;distance:number;name:string;miss:number};
+export type Visit=XY & {ride?:boolean;target?:import("../learning").Target;time:number;y:number;speed:number;distance:number;name:string;miss:number};
 // Index short chunks, not individual OpenLayers features. Project onto the
 // displayed polyline, then recover observation time, altitude and mileage.
 export function routeIndex(rows:Point[],name:string,speed:TravelRule,smooth:boolean){
@@ -107,7 +110,7 @@ export function routeIndex(rows:Point[],name:string,speed:TravelRule,smooth:bool
       if(linked && (q.x<Math.min(a.x,b.x)-r || q.x>Math.max(a.x,b.x)+r || q.z<Math.min(a.z,b.z)-r || q.z>Math.max(a.z,b.z)+r))continue;
       let fraction=1,miss=Math.hypot(q.x-b.x,q.z-b.z);
       if(linked){
-        const steps=smooth?8:1;
+        const steps=smooth && !sameRide(a,b)?8:1;
         let p:XY=a;
         for(let j=1;j<=steps;j++){
           const next=pathPoint(rows,i-1,j/steps,speed,smooth);
@@ -121,7 +124,7 @@ export function routeIndex(rows:Point[],name:string,speed:TravelRule,smooth:bool
       if(miss>r)continue;
       const time=linked?Math.round(a.endTime+(b.timestamp-a.endTime)*fraction):b.timestamp;
       if(time>to || time<from && (fraction<1 || b.endTime<from))continue;
-      const v:Visit={name,target:linked && b.id?{name,id:b.id,time:b.timestamp}:undefined,time:Math.max(time,from),miss,...(linked?pathPoint(rows,i-1,fraction,speed,smooth):{x:b.x,z:b.z}),
+      const v:Visit={name,ride:linked && sameRide(a,b),target:linked && b.id && !a.ride?{name,id:b.id,time:b.timestamp}:undefined,time:Math.max(time,from),miss,...(linked?pathPoint(rows,i-1,fraction,speed,smooth):{x:b.x,z:b.z}),
         y:linked?a.y+(b.y-a.y)*fraction:b.y,speed:linked?metersPerSecond(a,b):0,
         distance:total[i]-(linked?(1-fraction)*distance(a,b):0)};
       // Collapse adjacent segments only when their shared vertex is also near.

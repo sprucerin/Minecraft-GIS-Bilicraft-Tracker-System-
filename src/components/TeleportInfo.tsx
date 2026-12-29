@@ -8,6 +8,7 @@ import {JumpDetails,JumpScore,type JumpProps} from "./JumpDetails";
 
 const points=(n:number)=>Math.abs(n)<.05?"0":(n>0?"+":"−")+Math.abs(n).toFixed(1);
 export function ScoreCard({detail:d,rule,color}:{detail:ScoreDetail;rule:AnalysisRule;color:string}){
+  if(d.confirmedRide)return <section className="scoreCard">已确认乘车，不参与传送评分。</section>;
   const refs=d.prediction?.references;
   const referenceSpeed=refs?.velocity??rule.speed;
   const referenceDistance=refs?.distance??rule.displacement;
@@ -18,8 +19,6 @@ export function ScoreCard({detail:d,rule,color}:{detail:ScoreDetail;rule:Analysi
         d.sameGate?"同一星门":d.sameGate===false?"不同星门":""].filter(Boolean).join(" · "):"未启用";
   const zone=rule.zones?[d.zoneFrom && "起点 "+d.zoneFrom,d.zoneTo && "终点 "+d.zoneTo].filter(Boolean).join(" · ") || "两端均在区外":"未启用";
   const back=rule.back?d.match?"前 "+d.match.rank+" 次候选 · "+fmt(d.match.seconds)+" 秒前 · 相距 "+fmt(d.match.meters)+" 米 · 历史 "+d.match.score+" 分":"未匹配历史起点":"未启用";
-  const rail=d.railway?"位置与走向 "+fmt(100*d.railway.alignment)+"% · 沿线 "+fmt(d.railway.route)+" 米 · 需 "+fmt(d.railway.speed)+" 米/秒":
-    d.railAvailable?"无匹配的连通线路":"本世界无铁路数据";
   const continuous=d.angle==null?"无可比较的相邻方向":"同向与速度一致度 "+fmt(d.coherence*100)+"%";
   const groups=[
     {label:"移动特征",value:d.speed+d.displacement,rows:[
@@ -30,8 +29,8 @@ export function ScoreCard({detail:d,rule,color}:{detail:ScoreDetail;rule:Analysi
       ["方向突变",d.turn,d.angle==null?"无可用方向":"平均转角 "+fmt(d.angle)+"°"]]},
     {label:"传送机制",value:d.mechanism,note:"最高项 + 次高项 × 15%，上限 44",rows:[
       ["星门",d.gate,gate],["传送区",d.zone,zone],["/back",d.back,back]]},
-    {label:"正常移动",value:-d.deduction,note:"较强项 + 较弱项 × 15%",rows:[
-      ["连续性",-d.continuous,continuous],["铁路",-d.rail,rail]]}
+    {label:"正常移动",value:-d.deduction,rows:[
+      ["连续性",-d.continuous,continuous]]}
   ] as const;
   return <section className="scoreCard" aria-label="传送评分">
     <JumpScore score={d.score} threshold={rule.threshold} color={color}/>

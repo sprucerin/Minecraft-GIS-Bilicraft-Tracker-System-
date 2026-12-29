@@ -85,11 +85,10 @@ test("visitor HMR serves the visitor entry without exposing admin files or other
   assert.equal(entry.status, 200);
   assert.doesNotMatch(await entry.text(), /\/package\.json/);
   assert.equal((await visit("/package.json?import")).status, 404);
-  for (const path of ["/src/components/teleportInfo.css", "/src/components/travelFilter.css",
-    "/src/components/Sensitivity.tsx", "/src/components/JumpDetails.tsx"]) {
+  for (const path of ["/src/components/teleportInfo.css", "/src/components/JumpDetails.tsx"]) {
     assert.equal((await visit(path)).status, 200, path);
   }
-  for (const path of ["/src/App.tsx", "/src/components/SettingsView.tsx", "/src/components/TravelFilter.tsx",
+  for (const path of ["/src/App.tsx", "/src/components/Sensitivity.tsx", "/src/components/travelFilter.css", "/src/components/SettingsView.tsx", "/src/components/TravelFilter.tsx",
     "/src/components/TeleportInfo.tsx", "/src/learning.ts?raw", "/server.ts", "/data/tracker.sqlite", "/api/database/export", "/api/learning"]) {
     assert.equal((await visit(path)).status, 404, path);
   }
@@ -145,7 +144,7 @@ test("visitors see shared positions and history but never settings, models, back
     "/api/heatmap", "/api/performance", "/api/unknown", "/data/tracker.sqlite", "/backups/example.json"]) {
     assert.equal((await visit(url, { headers: { "X-Role": "admin" } })).status, 404, url);
   }
-  for (const url of [path, "/api/settings", "/api/database/import", "/api/clear",
+  for (const url of [path, "/api/settings", "/api/teleport-zones", "/api/database/import", "/api/clear",
     "/api/blacklist/add", "/api/backups/trigger", "/api/learning/train"]) {
     const result = await visit(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" });
     assert.equal(result.status, 405, url);
@@ -155,9 +154,9 @@ test("visitors see shared positions and history but never settings, models, back
     assert.equal((await visit("/api/players/Test", { method })).status, 405);
   }
   const info = await (await visit("/api/public/status")).json();
-  assert.deepEqual(Object.keys(info).sort(), ["defaultSensitivity", "map", "status", "viewRevision"]);
-  assert.equal(info.defaultSensitivity, 50);
-  assert.deepEqual(Object.keys(info.status).sort(), ["currentOnlineCount", "eventsRevision", "generation", "heatRevision", "mapId","playersRevision",
+  assert.deepEqual(Object.keys(info).sort(), ["jumpThreshold", "map", "status", "viewRevision"]);
+  assert.equal(info.jumpThreshold, 60);
+  assert.deepEqual(Object.keys(info.status).sort(), ["currentOnlineCount", "eventsRevision", "feed", "generation", "heatRevision", "mapId","playersRevision",
     "revision", "snapshotId", "totalDataPoints", "totalTrackedPlayers"]);
   assert.equal((await (await visit("/api/players")).json())[0].lastX, 10);
   assert.equal((await (await visit("/api/events")).json()).events.length, 1);
@@ -167,7 +166,8 @@ test("visitors see shared positions and history but never settings, models, back
   assert.equal((await (await visit("/api/heatmap/area"+bounds)).json()).players[0].name, "Test");
   assert.equal((await (await visit("/api/statistics?timeRange=all")).json()).players[0].pointsCount, 1);
   for (const url of ["/api/players/Test?threshold=25", "/api/statistics?model=test",
-    "/api/statistics/activity?teleportSpeed=100"]) assert.equal((await visit(url)).status, 400);
+    "/api/statistics/activity?teleportSpeed=100","/api/statistics/teleports?threshold=30",
+    "/api/statistics/teleports?sensitivity=80","/api/statistics/rail?model=test","/api/players/Test?sensitivity=100"]) assert.equal((await visit(url)).status, 400);
   assert.equal(store.revision, revision);
   assert.equal(store.pointCount, 1);
   assert.equal((await manage("/api/players/Test", { method: "DELETE" })).status, 200);
@@ -287,6 +287,13 @@ test("replay and statistics share server decisions without publishing the suppor
   assert.deepEqual(activity.sessions, local.sessions);
   assert.ok(!("totals" in activity));
   assert.equal((await (await visit("/api/statistics")).json()).players[0].totalDistanceTraveled, 10);
+  const jumps=await (await visit("/api/statistics/teleports")).json();
+  assert.equal(jumps.total.count,1);
+  assert.equal(jumps.total.meters,8000);
+  assert.equal(jumps.recent[0].player,"Explorer");
+  assert.doesNotMatch(JSON.stringify(jumps),/score|threshold|analysis|model|evidence/i);
+  assert.deepEqual(jumps,await (await manage("/api/statistics/teleports?teleportSpeed=60&threshold=60")).json());
+  assert.equal((await (await visit("/api/statistics/rail")).json()).total.count,0);
   assert.equal((await manage("/api/database/export")).status, 200);
   assert.equal((await manage("/api/learning")).status, 200);
 });

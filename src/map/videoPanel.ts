@@ -6,7 +6,7 @@ import {getPaletteGradientLUT} from "../utils/heatmapBaker";
 import {speedAt} from "../utils/track";
 import {clock,date,instant} from "../utils/timeZone";
 import {heatModes} from "../utils/videoPlan";
-import {overlapColor} from "./overlap";
+import {rideLabel} from "../utils/rideReplay";
 
 const light="#f0f5fb",dim="#9bafc6",gold="#ffc06c",mint="#60e9ce";
 const compact=(n:number)=>String(Number(n.toPrecision(5)));
@@ -109,10 +109,9 @@ export function videoPanel(ctx:CanvasRenderingContext2D,left:number,job:VideoJob
       }
       end(progress);
     },
-    replay(replay:ReplayJob,world:string,time:number,cursors:ReturnType<typeof atTime>[],progress:number,
-      score:(i:number,time:number)=>number|undefined){
+    replay(replay:ReplayJob,world:string,time:number,cursors:ReturnType<typeof atTime>[],progress:number){
       begin(world,"轨迹回放",time);
-      const {style,layers}=replay;
+      const {style}=replay;
       text("回放玩家",20,283,16,dim);
       text(String(cursors.length),230,283,17,light,600,60,true);
       cursors.forEach((f,i)=>{
@@ -121,16 +120,14 @@ export function videoPanel(ctx:CanvasRenderingContext2D,left:number,job:VideoJob
         ctx.fillStyle=tint;ctx.beginPath();ctx.arc(25,y,5,0,Math.PI*2);ctx.fill();
         text(player.name,39,y,19,light,650,191);
         if(!f || f.gap){
-          text(f?.teleport?"传送中":!f || !replay.axis.online(time)?"离线":"无定位",20,y+31,16,dim);
+          text(f?.teleport?"传送中":replay.axis.interrupted(time,player.name)?"记录中断":
+            !f || !replay.axis.online(time)?"离线":"无定位",20,y+31,16,dim);
         }else{
           const speed=speedAt(replay.records[i].trajectory,f,style.speed);
           text(speed.toFixed(1)+" 米/秒",20,y+29,16,light,500,108);
           text("海拔 "+Math.round(f.y)+" 米",230,y+29,16,light,500,100,true);
-          text(f.world!==world?f.world:f.idle?"挂机":"在线",20,y+55,15,f.idle?gold:dim,500,100);
-          if(layers.rail && layers.overlap && f.world===world){
-            const value=score(i,time);
-            text("重合度 "+(value===undefined?"—":value+"%"),230,y+55,15,overlapColor(value),500,106,true);
-          }
+          if(f.ride)text((f.world===world?"":f.world+" · ")+rideLabel(f.ride),20,y+55,15,"#75caff",600,210);
+          else text(f.world!==world?f.world:f.idle?"挂机":"在线",20,y+55,15,f.idle?gold:dim,500,100);
         }
         if(i<cursors.length-1)line(y+76);
       });

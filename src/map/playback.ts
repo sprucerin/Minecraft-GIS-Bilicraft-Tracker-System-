@@ -1,7 +1,5 @@
 import {jumpColors,breakReason,type TravelRule} from "../travel.ts";
 import {asArray} from "ol/color.js";
-import {overlap,overlapColor} from "./overlap.ts";
-import type {Railway} from "./railway.ts";
 import Feature from "ol/Feature.js";
 import LineString from "ol/geom/LineString.js";
 import MultiLineString from "ol/geom/MultiLineString.js";
@@ -12,10 +10,11 @@ import VectorLayer from "ol/layer/Vector.js";
 import VectorSource from "ol/source/Vector.js";
 import { Circle, Fill, Stroke, Style, Text } from "ol/style.js";
 import { distance, isIdle, type Point as Sample } from "../shared.ts";
-import { pathPoint, seek, type frame } from "../utils/track.ts";
+import { pathPoint, seek, speedAt, type frame } from "../utils/track.ts";
 import type { ColorScale } from "./trackColors.ts";
 import { jumpIndex,routeIndex,type Trail } from "../utils/replay.ts";
 import { toMap, type XY } from "./coordinates.ts";
+import { rideLabel, sameRide } from "../utils/rideReplay.ts";
 
 type Playback = {
   width?:number; opacity?:number; labels?:boolean;
@@ -24,6 +23,42 @@ type Playback = {
 };
 const size = 512;
 const curveSteps = 8;
+
+// Draw in screen pixels so chevrons stay legible at every map and export zoom.
+// One batched geometry per block, independent of speed/height colour changes.
+function arrows(width:number,opacity:number) {
+  return new Style({zIndex:3,renderer:(pixels,state)=>{
+    const ctx=state.context,r=state.pixelRatio,spacing=30*r;
+    const paths=state.geometry.getType()==="MultiLineString"?pixels as number[][][]:[pixels as number[][]];
+    ctx.save();
+    ctx.globalAlpha*=opacity;
+    ctx.lineJoin="round";ctx.lineCap="round";
+    ctx.beginPath();
+    const size=r*Math.max(2.4,Math.min(5,3.4*width));
+    for(const path of paths){
+      let offset=spacing*.4;
+      for(let i=1;i<path.length;i++){
+        const [x,z]=path[i-1],dx=path[i][0]-x,dz=path[i][1]-z;
+        const length=Math.hypot(dx,dz);
+        if(!length)continue;
+        const u=dx/length,v=dz/length;
+        for(;offset<length;offset+=spacing){
+          const cx=x+u*offset,cy=z+v*offset;
+          if(cx< -12*r || cy< -12*r || cx>ctx.canvas.width+12*r || cy>ctx.canvas.height+12*r)continue;
+          for(const d of [0,1.55]){
+            const a=cx-d*u*size,b=cy-d*v*size;
+            ctx.moveTo(a-(u+v)*size,b+(u-v)*size);
+            ctx.lineTo(a,b);ctx.lineTo(a-(u-v)*size,b-(v+u)*size);
+          }
+        }
+        offset-=length;
+      }
+    }
+    ctx.strokeStyle="#102131";ctx.lineWidth=3.6*r;ctx.stroke();
+    ctx.strokeStyle="#e1faff";ctx.lineWidth=1.65*r;ctx.stroke();
+    ctx.restore();
+  }});
+}
 const layer = (samples = false) => new VectorLayer({ ...liveVectors,
   source: new VectorSource<Feature>({ wrapX: false }), declutter: samples
 });
@@ -44,12 +79,14 @@ export function segments(rows: Sample[], world: string, speed:TravelRule, palett
   const groups = new Map<string,Run>();
   const stops: number[] = [], starts: number[] = [], samples:number[] = [];
   const jumps=new Map<string,Run>();
+  const rides:number[][][]=[];
+  let riding=-1;
   let active: Run | undefined;
   for (let i=begin;i<end;i++) {
     const p = rows[i], prev = rows[i-1];
     if (p.world !== world) { active=undefined; continue; }
     const split = prev?breakReason(prev,p,distance(prev,p),speed):"gap";
-    if (scale) (isIdle(p) ? stops : split ? starts : samples).push(...toMap(p.x,p.z));
+    if (scale && (!p.ride || p.ride.end || p.ride.run===p.timestamp)) (isIdle(p) ? stops : split ? starts : samples).push(...toMap(p.x,p.z));
     if (split) {
       if (showTeleports && split!=="gap") {
         const score=typeof speed==="number"?100:p.jump?.score??p.analysis?.score??100;
@@ -66,10 +103,16 @@ export function segments(rows: Sample[], world: string, speed:TravelRule, palett
       continue;
     }
     const [a,b] = scale ? scale.segment(prev,p) : [0,0];
-    const steps = Math.max(smooth ? curveSteps : 1,Math.ceil(Math.abs(b-a)*32));
+    const train=sameRide(prev,p);
+    const steps = Math.max(smooth && !train ? curveSteps : 1,Math.ceil(Math.abs(b-a)*32));
     const cutoff=Math.max(0,Math.min(1,(from-prev.endTime)/Math.max(1,p.timestamp-prev.endTime)));
     const origin=cutoff?pathPoint(rows,i-1,cutoff,speed,smooth):prev;
     let last = toMap(origin.x,origin.z);
+    if(train && cutoff<1){
+      if(riding!==i-1 || !rides.length)rides.push([last]);
+      rides.at(-1)!.push(toMap(p.x,p.z));
+      riding=i;
+    }
     for (let k=Math.floor(steps*cutoff)+1;k<=steps;k++) {
       const color = scale ? scale.color(a+(b-a)*(k-.5)/steps) : future;
       let run = groups.get(color);
@@ -88,6 +131,11 @@ export function segments(rows: Sample[], world: string, speed:TravelRule, palett
     }
   }
   const features: Feature[] = [];
+  if(rides.length){
+    const directions=new Feature(new MultiLineString(rides));
+    directions.setStyle(arrows(width,alpha*(scale?1:.5)));
+    features.push(directions);
+  }
   for (const [color,run] of groups) {
     run.ends.push(run.flat.length);
     const f = new Feature(new MultiLineString(run.flat,"XY",run.ends));
@@ -131,14 +179,15 @@ export function playbackLayers(track: Playback, world: string, interactive = tru
       fill:new Fill({color}),stroke:new Stroke({color:"#142434",width:3})}) : undefined
   });
   const active = style(tint??"#7ef4d4"), idle = style(tint??"#fabb66");
-  const scoreText=new Text({offsetX:11,offsetY:16,textAlign:"left",font:"bold 13px system-ui",
-    fill:new Fill({color:overlapColor(undefined)}),stroke:new Stroke({color:"#142434",width:3})});
-  const scoreStyle=new Style({text:scoreText});
+  const rideText=new Text({offsetX:11,offsetY:16,textAlign:"left",font:"bold 13px system-ui",
+    fill:new Fill({color:"#80d8ff"}),stroke:new Stroke({color:"#142434",width:3})});
+  const rideStyle=new Style({text:rideText});
   const stroke = new Stroke({width:3*width});
-  line.setStyle(new Style({stroke}));
+  const plain=new Style({stroke}),trainLine=[plain,arrows(width,opacity)];
+  line.setStyle(plain);
   cursor.getSource()!.addFeatures([line, marker]);
   let last = -1, through = 0, tick = -1;
-  function update(p: ReturnType<typeof frame>,time:number,rail?:Railway|null) {
+  function update(p: ReturnType<typeof frame>,time:number) {
     windowStart=seconds?time-seconds*1000:first;
     windowEnd=trail==="all"?Infinity:time;
     cursor.setVisible(!!p && !p.gap && p.world === world);
@@ -178,16 +227,15 @@ export function playbackLayers(track: Playback, world: string, interactive = tru
       const xy = toMap(p.x,p.z);
       marker.getGeometry()!.setCoordinates(xy);
       const label=p.idle?idle:active;
-      const value=labels && rail?overlap(rail,rows,time,speed,smooth):undefined;
-      if(labels && rail!==undefined){
-        scoreText.setText("铁路匹配度 "+(value===undefined?"—":value+"%"));
-        scoreText.getFill()!.setColor(overlapColor(value));
-        marker.setStyle([label,scoreStyle]);
+      if(labels && p.ride){
+        rideText.setText(rideLabel(p.ride)+" · "+Math.round(speedAt(rows,p,speed)*3.6)+" km/h");
+        marker.setStyle([label,rideStyle]);
       }else marker.setStyle(label);
       const begin=p.fraction && seconds?Math.max(0,(windowStart-p.p.endTime)/(rows[p.i+1].timestamp-p.p.endTime)):0;
       const origin=begin?pathPoint(rows,p.i,begin,speed,smooth):p.p;
       const piece = [toMap(origin.x,origin.z)];
       if (trail!=="position" && p.fraction && rows[p.i+1]) {
+        line.setStyle(sameRide(p.p,rows[p.i+1])?trainLine:plain);
         const [a,b] = scale.segment(p.p, rows[p.i+1]);
         const ink=asArray(scale.color(a+(b-a)*p.fraction)).slice();
         ink[3]=opacity;
@@ -214,8 +262,8 @@ export function groupLayers(tracks:Playback[],world:string,interactive=true){
   const paths=tracks.map(t=>playbackLayers(t,world,interactive));
   return {
     layers:[0,1,2,3].flatMap(i=>paths.map(p=>p.layers[i])),
-    update(cursors:ReturnType<typeof frame>[],time:number,rail?:Railway|null){
-      paths.forEach((p,i)=>p.update(cursors[i],time,rail));
+    update(cursors:ReturnType<typeof frame>[],time:number){
+      paths.forEach((p,i)=>p.update(cursors[i],time));
     },
     jumps(point:XY,radius:number){
       return paths.flatMap(p=>p.jumps(point,radius)).sort((a,b)=>a.miss-b.miss || b.b.timestamp-a.b.timestamp);

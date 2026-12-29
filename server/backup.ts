@@ -9,9 +9,34 @@ import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
 import { Store, inactive, type Player } from "./store.ts";
 import { label, number, time, object, settings } from "./validation.ts";
-import { normalizeUUID } from "../src/shared.ts";
-import { isValidCoordinate } from "../src/types.ts";
+import { AFK_MS, importLimitBytes, normalizeUUID } from "../src/shared.ts";
+import { isValidCoordinate,type RailFix } from "../src/types.ts";
 const coord = (v: unknown) => number(v, -30000000, 30000000);
+
+function railFixes(input:unknown,start:number):RailFix[] {
+  if(input===undefined)return [];
+  if(!Array.isArray(input))throw Error("乘车记录格式错误");
+  let prev=start-1;
+  return input.map(value=>{
+    const r=object(value),at=time(r.time),run=time(r.run);
+    if(at<=prev || run>at || typeof r.matched!=="boolean" ||
+      r.end!==undefined && r.end!=="left" && r.end!=="gone" && r.end!=="lost")throw Error("乘车时间或状态无效");
+    prev=at;
+    let via:RailFix["via"];
+    if(r.via!==undefined){
+      if(!Array.isArray(r.via) || r.via.length>2048)throw Error("乘车路径无效");
+      via=r.via.map(pair=>{
+        if(!Array.isArray(pair) || pair.length!==2)throw Error("乘车路径坐标无效");
+        return [coord(pair[0]),coord(pair[1])];
+      });
+    }
+    if(r.express!==undefined && typeof r.express!=="boolean")throw Error("列车类型无效");
+    return {run,time:at,x:coord(r.x),z:coord(r.z),matched:r.matched,via,end:r.end,
+      express:r.express,lineName:r.lineName===undefined?undefined:label(r.lineName),
+      origin:r.origin===undefined?undefined:label(r.origin),destination:r.destination===undefined?undefined:label(r.destination),
+      station:r.station===undefined?undefined:label(r.station),kph:r.kph===undefined?undefined:number(r.kph,0,2000)};
+  });
+}
 
 function point(value: unknown) {
   const q = object(value);
@@ -101,6 +126,15 @@ export function restore(store: Store, data: unknown, restoreLearning?:()=>void) 
       const p = readPlayer(n, metadata[n]);
       if (p.pointsCount !== rows.length) throw Error("轨迹点数与统计不符");
       store.put(p);
+      const prefix=object(metadata[n]).railPrefix;
+      if(prefix!==undefined){
+        const src=object(prefix),fixes=railFixes(src.railFixes,0),first=fixes[0];
+        if(!first || src.railOnly!==true || first.time!==src.timestamp ||
+           (rows.length && fixes.at(-1)!.time>=time(object(rows[0]).timestamp)))throw Error("乘车边界无效");
+        const anchor={railOnly:true,x:first.x,z:first.z,y:coord(src.y),world:label(src.world),
+          timestamp:first.time,endTime:first.time,sessionStart:number(src.sessionStart,0,first.time,true),repeatCount:0,isBreak:true,railFixes:fixes};
+        store.sql("INSERT INTO rail_prefix VALUES(?,?)").run(n,JSON.stringify(anchor));
+      }
       let last = p.firstSeen;
       for (const row of rows) {
         const q = point(row);
@@ -112,6 +146,14 @@ export function restore(store: Store, data: unknown, restoreLearning?:()=>void) 
           endTime,
           sessionStart
         });
+        if(object(row).clippedAfk!==undefined){
+          if(object(row).clippedAfk!==true || object(row).isAfk!==true || endTime-q.timestamp>=AFK_MS)
+            throw Error("裁剪挂机标记无效");
+          store.sql("INSERT INTO clipped_idle VALUES(?)").run(through);
+        }
+        for(const fix of railFixes(object(row).railFixes,q.timestamp)){
+          store.sql("INSERT INTO rail_fixes(pointId,at,sample) VALUES(?,?,?)").run(through,fix.time,JSON.stringify(fix));
+        }
         // IDs change on restore. Check every flag against the imported rule
         // while the point is already in hand, without scanning the table again.
         const match=outOfBounds(limits,q);
@@ -133,6 +175,21 @@ export function restore(store: Store, data: unknown, restoreLearning?:()=>void) 
         end = time(s.endTime ?? p?.lastSeen);
       if (!p || end < start || end > p.lastSeen || start < p.firstSeen) throw Error("会话时间无效");
       add.run(name + "-" + start, name, start, end, (end - start) / 1000, label(s.world), number(s.distance));
+      if(s.entryMeters!==undefined || s.entryAt!==undefined){
+        const arrival=number(s.entryAt,start,end,true);
+        store.sql("INSERT INTO session_entries VALUES(?,?,?)").run(name+"-"+start,arrival,number(s.entryMeters,0,number(s.distance)));
+      }
+      if(s.gaps!==undefined){
+        if(!Array.isArray(s.gaps))throw Error("会话缺失区间无效");
+        let last=start;
+        for(const pair of s.gaps){
+          if(!Array.isArray(pair)||pair.length!==2)throw Error("会话缺失区间无效");
+          const a=time(pair[0]),b=time(pair[1]);
+          if(a<last||a>=b||b>end)throw Error("会话缺失区间无效");
+          store.sql("INSERT INTO session_gaps VALUES(?,?,?)").run(name+"-"+start,a,b);
+          last=b;
+        }
+      }
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
     for (const p of store.all()) if (p.sessionCount !== (counts.get(p.name) ?? 0)) throw Error("玩家会话数量不匹配");
@@ -211,7 +268,34 @@ function* csvRows(data:ReturnType<typeof exportData>) {
   }
 }
 
+class PublishedBackupError extends Error {}
+
+export function requireRestorable(bytes:number) {
+  if(bytes>importLimitBytes)throw Object.assign(Error(
+    "操作已停止，保护备份超过 512 MiB，无法通过网页恢复。原记录已保留，请先停机归档整个数据目录并验证恢复。"
+  ),{status:409});
+}
+
 export class Backups {
+  warning?:string;
+  private retryAt=0;
+  async automatic(){
+    try{
+      const due=this.next;
+      if(this.running || !due || Date.now()<Math.max(due,this.retryAt) || !this.store.counts().total)return;
+      await this.save("auto");
+      this.retryAt=0;
+      this.warning=undefined;
+    }catch(error){
+      this.retryAt=Date.now()+60000;
+      this.warning=error instanceof PublishedBackupError ? error.message :
+        "自动备份失败，请检查数据目录权限及可用磁盘空间";
+      console.error(this.warning);
+      // The database itself can be the failing resource.
+      try{this.store.tx(()=>this.store.log("system",this.warning!))}
+      catch{console.error("无法写入备份失败日志，已保留内存告警")}
+    }
+  }
   store: Store;
   file: string;
   folder: string;
@@ -232,10 +316,10 @@ export class Backups {
   get next() {
     return this.store.cfg.autoBackupEnabled ? (this.last || this.start) + this.store.cfg.autoBackupIntervalHours * 3600000 : null;
   }
-  private async autoFolder(){
+  private async autoFolder(create=true){
     const folder=join(this.folder,"auto");
     for(const dir of [this.folder,folder]){
-      await mkdir(dir,{recursive:true});
+      if(create)await mkdir(dir,{recursive:true});
       const info=await lstat(dir);
       if(!info.isDirectory() || info.isSymbolicLink())throw Error("自动备份目录必须是本地普通文件夹");
     }
@@ -246,13 +330,19 @@ export class Backups {
     this.running=true;
     try{await this.rotate()}finally{this.running=false}
   }
-  private async rotate(latest?:string){
-    const folder=await this.autoFolder();
+  async automaticFiles(){
+    let folder:string;
+    try{folder=await this.autoFolder(false)}
+    catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return [];throw e}
     // Only completed files generated in our dedicated directory participate.
     // Keep the new snapshot even after a clock adjustment.
     const pattern=/^auto-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[a-f0-9]{6}\.json$/;
-    const names=(await readdir(folder,{withFileTypes:true}))
+    return (await readdir(folder,{withFileTypes:true}))
       .filter(f=>f.isFile() && pattern.test(f.name)).map(f=>f.name).sort();
+  }
+  private async rotate(latest?:string){
+    const names=await this.automaticFiles();
+    const folder=join(this.folder,"auto");
     const keep=this.store.cfg.autoBackupSlots;
     let excess=names.length-keep;
     for(const name of names){
@@ -274,17 +364,26 @@ export class Backups {
       const file=createWriteStream(path+".tmp",{flags:"wx",flush:true});
       file.once("open",()=>{created=true});
       await pipeline(Readable.from(snapshot(this.file,false,{...selection(),zone},this.learning?.())),file);
+      // Only a protection snapshot gates a destructive change. Never apply
+      // the browser limit to an ordinary manual or scheduled archive.
+      if(reason.startsWith("before-"))requireRestorable(file.bytesWritten);
       await rename(path + ".tmp", path);
       created=false;
       const done = Date.now();
-      this.store.tx(() => {
-        this.store.set("lastBackup", done);
-        this.store.set("lastFile", filename);
-        this.store.log(reason === "auto" ? "auto_backup" : "manual_backup", "备份已保存 · " + filename);
-      });
+      // Even if metadata fails, don't fill the disk with another copy each minute.
       this.last = done;
       this.filename = filename;
-      if(reason==="auto")await this.rotate(filename);
+      try{
+        this.store.tx(() => {
+          this.store.set("lastBackup", done);
+          this.store.set("lastFile", filename);
+          this.store.log(reason === "auto" ? "auto_backup" : "manual_backup", "备份已保存 · " + filename);
+        });
+      }catch{throw new PublishedBackupError("备份文件已写入，但备份信息未能保存，请检查数据库写入状态")}
+      if(reason==="auto"){
+        try{await this.rotate(filename)}
+        catch{throw new PublishedBackupError("自动备份已保存，但旧备份清理失败，请检查目录权限")}
+      }
       return filename;
     } finally {
       if(created)await unlink(path + ".tmp").catch(() => {});

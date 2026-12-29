@@ -6,7 +6,7 @@ import VectorLayer from "ol/layer/Vector.js";
 import VectorSource from "ol/source/Vector.js";
 import {Circle,Fill,Stroke,Style,Text} from "ol/style.js";
 import {asArray} from "ol/color.js";
-import {clusterStations,selectedLines,type Railway,type RailTarget} from "./railway.ts";
+import {clusterStations,isServiceLine,railFocus,selectedLines,type Railway,type RailTarget} from "./railway.ts";
 
 const makeLayer = (declutter=false) => new VectorLayer({ ...liveVectors,
   source:new VectorSource<Feature>({wrapX:false}), renderBuffer:120,
@@ -19,12 +19,14 @@ type Layers=ReturnType<typeof railLayers>;
 export function setTracks(v:Layers,data?:Railway) {
   const source=v.rail.getSource()!;
   source.clear(true);
-  if(data) source.addFeatures(data.tracks.map(t=>new Feature({
-    geometry:new LineString(t.path),line:t.id,level:t.layer,label:data.lines.get(t.id)?.name
-  })));
+  if(data) source.addFeatures(data.tracks.map(t=>{
+    const line=data.lines.get(t.id);
+    return new Feature({geometry:new LineString(t.path),line:t.id,level:t.layer,label:isServiceLine(line)?line.name:undefined});
+  }));
 }
 
 export function paintTracks(v:Layers,data:Railway,focus?:RailTarget,system="",scale=1) {
+  focus=railFocus(data,focus);
   const active=selectedLines(data,focus);
   const s=data.style;
   const styles=new Map<string,Style>();
@@ -57,6 +59,7 @@ export function setStations(v:Layers,data?:Railway,resolution=1,focus?:RailTarge
   const source=v.stations.getSource()!;
   source.clear(true);
   if(!data) return;
+  focus=railFocus(data,focus);
   const s=data.style;
   const clusters=clusterStations(data,resolution,focus,system);
   const marks=new Map<string,Style>();

@@ -3,7 +3,7 @@ import { Help } from "./Help";
 import { TravelFilter } from "./TravelFilter";
 import { useStatistics, type Result } from "./useStatistics";
 import { useState, useEffect, useMemo } from "react";
-import { Pin, ArrowUp, ArrowDown, Image, Route, Users, Copy, ExternalLink } from "lucide-react";
+import { Pin, ArrowUp, ArrowDown, Image, Route, Users, Copy, ExternalLink, ChartColumn, TrainFront, Orbit } from "lucide-react";
 import { getPinnedPlayers, togglePinnedPlayer, sortPlayers, playerColumns, rankTitles, formatDurationChinese, getNameMCProfileUrl } from "../utils/playerUtils";
 import {civilDate,dayBounds} from "../utils/timeZone";
 import { PersonalCharts, ServerTrends, useActivity, type ActivityRevision } from "./ActivityCharts";
@@ -14,9 +14,15 @@ import { api, post, fmt, errorText, date, atInstant, initialRange, instant, type
 import { LeaderboardImageModal, rankValue } from "./LeaderboardImageModal";
 import { Modal, Toggle, TimePicker, type ViewProps, type ViewState } from "./common";
 import { PlayerAvatar } from "./PlayerAvatar";
+import {TravelReport} from "./TravelReport";
 import "../activity.css";
+import {sessionEnd} from "../sessionTime";
 
 const columns = Object.keys(playerColumns) as PlayerSortOption[];
+const sections=[
+  ["server","全服统计",ChartColumn],["players","玩家列表",Users],
+  ["rail","铁路统计",TrainFront],["teleports","传送统计",Orbit]
+] as const;
 
 function Board({
   players,
@@ -66,7 +72,7 @@ function SessionList({sessions,replay}: {sessions:OnlineSession[];replay:(s:Onli
         <tbody>{sessions.slice(current*size,(current+1)*size).map(s => <tr key={s.id}>
           <td>{instant(s.startTime)} — {s.endTime == null ? "在线" : instant(s.endTime)}</td>
           <td>{s.world.toLowerCase().includes("bogus") ? "位置不可用" : s.world}</td>
-          <td>{formatDurationChinese(Math.floor(s.durationSeconds))}</td><td>{fmt(s.distance)} 米</td><td><button onClick={()=>replay(s)}>回放轨迹</button></td>
+          <td>{formatDurationChinese(Math.floor(s.durationSeconds))}{s.gaps?.length ? <small title="采集中断期间不计入在线时长或移动里程"> · 缺失 {s.gaps.length} 段</small>:null}</td><td>{fmt(s.distance)} 米</td><td><button onClick={()=>replay(s)}>回放轨迹</button></td>
         </tr>)}</tbody>
       </table></div>}
   </>;
@@ -153,7 +159,7 @@ function Details({
     <p>{p.lastX || p.lastZ ? p.currentWorld + " · " : ""}{p.lastX || p.lastZ ? `X ${p.lastX}　Y ${p.lastY}　Z ${p.lastZ}` : "位置不可用"} · {fmt(p.pointsCount)} 个轨迹点</p>
     <p>首次记录 {date(p.firstSeen)}　最后记录 {date(p.lastSeen)}</p>
     {hour!==undefined && <div className="row between"><b>仅显示 {hour}:00 – {hour+1}:00 上线的游戏会话</b><button onClick={()=>filter(undefined)}>取消筛选</button></div>}
-    {data && <SessionList key={hour??"all"} sessions={visible} replay={s=>replay(s.startTime,s.startTime+Math.round(s.durationSeconds*1000),s.world)} />}
+    {data && <SessionList key={hour??"all"} sessions={visible} replay={s=>replay(s.startTime,sessionEnd(s),s.world)} />}
     {!__VISITOR__ && <div className="row end"><button className="danger" onClick={() => remove(false)}>删除该玩家全部历史记录</button>
       <button className="danger" onClick={() => remove(true)}>停止采集并清除历史记录</button></div>}
     {error && <p className="warning">{error}</p>}
@@ -164,8 +170,10 @@ export function PlayerStatsView({
   app,
   active
 }: ViewProps) {
+  const [section,switchTo]=useState<typeof sections[number][0]>("server");
   const [range, change] = useState(() => initialRange("7d"));
-  const { players, period, data, status, scope, warning, activityRevision } = useStatistics(app, active, range);
+  const { players, period, data, status, scope, warning, activityRevision } = useStatistics(app, active, range, section==="players");
+  const stale=app.status.feed?.state==="lost" || app.status.feed?.state==="delayed";
   const [search, find] = useState(""),
     [sort, order] = useState<PlayerSortOption>("status"),
     [online, filter] = useState(false),
@@ -173,7 +181,7 @@ export function PlayerStatsView({
   const [selected, select] = useState<{player:PlayerStats;period:string}>(),
     [pinned, pin] = useState(getPinnedPlayers),
     [poster, show] = useState<{players: PlayerStats[]; period?: Result} | null>(null);
-  const rows = useMemo(() => active ? sortPlayers(players.filter(p => (!online || p.isOnline) && p.name.toLowerCase().includes(search.toLowerCase())), sort, asc ? "asc" : "desc", pinned) : [], [players, sort, asc, pinned, search, online, active]);
+  const rows = useMemo(() => active && section==="players" ? sortPlayers(players.filter(p => (!online || p.isOnline) && p.name.toLowerCase().includes(search.toLowerCase())), sort, asc ? "asc" : "desc", pinned) : [], [players, sort, asc, pinned, search, online, active,section]);
   const choose = (name:string) => {
     const player=players.find(p=>p.name===name);
     select(player?{player,period}:undefined);
@@ -191,7 +199,10 @@ export function PlayerStatsView({
   if (!active) return null;
   return <div className="page statsPage">
     <header className="title"><h1>玩家统计 <small>{players.length} 人</small></h1>
-      <button disabled={!players.length || app.travel.loading} onClick={() => show({ players, period:data })}><Image />生成排行榜图片</button></header>
+      {section==="server" && <button disabled={!players.length || app.travel.loading} onClick={() => show({ players, period:data })}><Image />生成排行榜图片</button>}</header>
+    <div className="statsTabs" role="group" aria-label="统计分类">
+      {sections.map(([key,label,Icon])=><button key={key} aria-pressed={section===key} onClick={()=>switchTo(key)}><Icon/>{label}</button>)}
+    </div>
     <div className="panel statsRange">
       <TimePicker headingIcon value={range} change={change} zone={app.timeZone} />
       {data && <div className="periodReadout">
@@ -201,10 +212,13 @@ export function PlayerStatsView({
       {!__VISITOR__ && "settings" in app && <TravelFilter filter={app.travel}/>}
     </div>
     {warning && <p className="warning">更新失败，暂时显示上次统计结果。{warning}</p>}
-    {status ? <p role="status">{status}</p> : !players.length ? <div className="quiet"><Users /><h2>{app.players.length ? "所选时段没有玩家记录" : "暂无玩家记录"}</h2>
-      {!__VISITOR__ && "importFile" in app && !app.players.length && <button onClick={app.importFile}>导入并替换数据</button>}</div> : <>
+    {status ? <p role="status">{status}</p> : section==="rail" || section==="teleports" ?
+      <TravelReport key={section} kind={section} app={app} period={period} scope={scope} revision={activityRevision} choose={choose}/> :
+      !players.length ? <div className="quiet"><Users /><h2>{app.players.length ? "所选时段没有玩家记录" : "暂无玩家记录"}</h2>
+      {!__VISITOR__ && "importFile" in app && !app.players.length && <button onClick={app.importFile}>导入并替换数据</button>}</div> : section==="server" ? <>
       <div className="boards">{(["online", "distance", "afk", "active"] as const).map(k => <Board key={k} players={players} k={k} show={choose} />)}</div>
       <ServerTrends period={period} scope={scope} zone={app.timeZone} revision={activityRevision} />
+    </> :
       <div className="panel"><div className="row filters"><h2><Users/>玩家列表 · {rows.length}</h2>
         <input type="search" value={search} onChange={e => find(e.target.value)} placeholder="搜索玩家" aria-label="搜索玩家 ID" />
         <select value={sort} aria-label="玩家排序" onChange={e => sortBy(e.target.value as PlayerSortOption)}>
@@ -220,14 +234,15 @@ export function PlayerStatsView({
         <tbody>{rows.map(p => <tr key={p.name}>
           <td><div className="row"><button aria-pressed={pinned.includes(p.name)} className="icon" title="置顶" onClick={() => pin(togglePinnedPlayer(p.name))}><Pin /></button>
             <button className="link" onClick={() => choose(p.name)}><PlayerAvatar name={p.name} />{p.name}</button></div></td>
-          <td><span className={"presenceLabel"+(p.isOnline ? p.isAfk ? " idle" : " live" : "")}>{!p.isOnline ? "离线" : p.isAfk ? "挂机" : "在线"}</span></td>
+          <td><span className={"presenceLabel"+(p.isOnline && !stale ? p.isAfk ? " idle" : " live" : "")}
+            title={stale?"数据源中断，列表筛选沿用上次记录":undefined}>{stale?"待确认":!p.isOnline ? "离线" : p.isAfk ? "挂机" : "在线"}</span></td>
           <td>{formatDurationChinese(p.totalOnlineSeconds)}</td><td>{formatDurationChinese(metric(p,"active"))}</td>
           <td>{formatDurationChinese(metric(p,"afk"))}</td><td>{rankValue(p, "activeRatio")}</td><td>{fmt(p.totalDistanceTraveled)} 米</td>
           <td>{fmt(p.pointsCount)}{!__VISITOR__ && "settings" in app && p.pointsCount >= app.settings.maxHistoryPointsPerPlayer && <small> · 已达上限</small>}</td>
           <td>{fmt(p.sessionCount)}</td><td>{date(p.lastSeen)}</td><td><button onClick={() => app.go("trajectory", p.name, p.currentWorld, range)}>回放</button></td>
         </tr>)}</tbody></table></div>
         {!rows.length && <p>没有匹配的玩家</p>}</div>
-    </>}
+    }
     {selected && <Details key={selected.player.name} app={app} p={current ?? selected.player} period={current?period:selected.period} scope={scope} range={range} activityRevision={activityRevision} close={() => select(undefined)} />}
     {poster && <LeaderboardImageModal players={poster.players} period={poster.period} close={() => show(null)} />}
   </div>;

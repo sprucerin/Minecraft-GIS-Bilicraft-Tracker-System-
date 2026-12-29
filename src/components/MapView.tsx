@@ -280,7 +280,7 @@ export function MapView(p: Props) {
   },[active,mode,playback,picked]);
   useLayoutEffect(()=>{
     if(!active || !p.cursors)return;
-    path.current?.update(p.cursors,p.time??0,layers.rail && layers.overlap ? data.rail??null : undefined);
+    path.current?.update(p.cursors,p.time??0);
     if(p.follow===undefined || mode || picked)return;
     const map=engine.current!.map, view=map.getView();
     if(view.getInteracting() || view.getAnimating())return;
@@ -289,7 +289,7 @@ export function MapView(p: Props) {
     const target=next.center, center=view.getCenter()!;
     if(next.resolution!==view.getResolution())view.setResolution(next.resolution);
     if(Math.hypot(center[0]-target[0],center[1]-target[1])>view.getResolution()!*.8)view.setCenter(target);
-  },[p.cursors,p.time,p.follow,mode,playback,active,world,layers.rail,layers.overlap,data.rail]);
+  },[p.cursors,p.time,p.follow,mode,playback,active,world]);
 
   const rail=useRail(engine,data.rail,c?.resolution??1,active && layers.rail,world,layers.railWidth/100);
   useLayoutEffect(()=>{
@@ -339,7 +339,7 @@ export function MapView(p: Props) {
     {tip && <div className={"visitTip"+(tip.fixed?" fixed":"")} style={{left:Math.max(4,Math.min(tip.x,(c?.width??0)-295)),top:Math.max(4,Math.min(tip.y,(c?.height??0)-(tip.fixed?290:155)))}}>
       {tip.fixed && <div className="row between"><b>选择经过时刻 · {tip.items.length}</b><button className="icon" aria-label="关闭时刻" onClick={()=>{pinned.current=false;showTip(undefined)}}><X/></button></div>}
       {tip.items.slice(tip.fixed?offset:0,tip.fixed?offset+30:1).map((v,i)=><button key={i} tabIndex={tip.fixed?0:-1} onClick={()=>{pinned.current=false;showTip(undefined);visit(v)}}>
-        <b>{v.name} · {instant(v.time)}</b><small>X {fmt(v.x)}　Y {fmt(v.y)}　Z {fmt(v.z)}</small>
+        <b>{v.name}{v.ride?" · 乘车":""} · {instant(v.time)}</b><small>X {fmt(v.x)}　Y {fmt(v.y)}　Z {fmt(v.z)}</small>
         <small>{fmt(v.speed)} 米/秒 · 海拔 {fmt(v.y)} 米 · 累计 {fmt(v.distance)} 米</small>
       </button>)}
       {tip.fixed && tip.items.length>30 && <div className="row between">

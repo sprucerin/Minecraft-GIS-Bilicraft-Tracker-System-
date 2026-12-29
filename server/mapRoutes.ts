@@ -31,8 +31,8 @@ export function registerMapRoutes(app: Express, { store, file, maps, stats }: Ma
     const players=stats.read("玩家列表",()=>(
       changed ? Array.from(changed,name=>store.find(name)!) : store.all()
     ).sort((a,b)=>b.lastSeen-a.lastSeen));
-    if(req.query.sync!=="1")return res.json(players);
-    res.json({players,partial:!!changed,version:store.playersRevision,generation:store.generation});
+    if(req.query.sync!=="1")return stats.sendJSON(res,players);
+    stats.sendJSON(res,{players,partial:!!changed,version:store.playersRevision,generation:store.generation});
   });
   const refresh = (req: Request) => !visitor && req.query.refresh === "1";
   app.get("/api/heatmap/live",route(async (req,res)=>{
@@ -57,8 +57,8 @@ export function registerMapRoutes(app: Express, { store, file, maps, stats }: Ma
     if (!res.destroyed) res.json(result);
   }));
   app.get("/api/basemap", route(async (req, res) => {
-    const data = await maps.describe(store.cfg, label(req.query.world), refresh(req));
-    res.json(visitor ? { sources: data.sources, message: data.sources.length ? "" : "底图暂不可用" } : data);
+    const data = await maps.describe(store.cfg, label(req.query.world), refresh(req),req.query.progressive==="1");
+    res.json(visitor ? { sources: data.sources,pending:data.pending, message: data.sources.length ? "" : "底图暂不可用" } : data);
   }));
   app.get("/api/tiles/:key/:depth/:x/:z", route(async (req, res) => {
     const {
@@ -70,17 +70,21 @@ export function registerMapRoutes(app: Express, { store, file, maps, stats }: Ma
     const cancel = new AbortController();
     res.once("close", () => cancel.abort());
     try {
-      const image = await maps.image(store.cfg, key, Number(depth), Number(x), Number(z), cancel.signal,hit=>stats.http.cache(res,hit));
-      res.set("Content-Type", image.mime).set("X-Content-Type-Options", "nosniff").set("Cache-Control", "private, max-age=120").send(image.bytes);
+      let maxAge=1800;
+      const image = await maps.image(store.cfg, key, Number(depth), Number(x), Number(z), cancel.signal,(hit,stale)=>{
+        stats.http.cache(res,hit);
+        if(stale)maxAge=120;
+      });
+      res.set("Content-Type",image.mime).set("X-Content-Type-Options","nosniff").set("Cache-Control","private, max-age="+maxAge).send(image.bytes);
     } catch (e) {
       if ((e as {status?:number}).status !== 404) throw e;
-      res.set("Cache-Control","private, max-age=45").status(204).end();
+      res.set("Cache-Control","private, max-age=300").status(204).end();
     }
   }));
-  app.get("/api/markers", route(async (req, res) => res.json(await landmarks(label(req.query.world), store.cfg.targetUrl, refresh(req)))));
+  app.get("/api/markers", route(async (req, res) => stats.sendJSON(res,await landmarks(label(req.query.world), store.cfg.targetUrl, refresh(req),maps.remote))));
   app.get("/api/railway/systems/logo", route(async (req,res) => {
     const id = label(req.query.id);
-    const systems = await railway("systems",store.cfg.railwayUrl);
+    const systems = await railway("systems",store.cfg.railwayUrl,false,maps.remote);
     const logo = Array.isArray(systems) && logoData(systems.find(s=>s?.id===id)?.logoUrl);
     if (!logo) return res.sendStatus(404);
     res.set("Cache-Control","private, max-age=300").set("X-Content-Type-Options","nosniff")
@@ -89,9 +93,9 @@ export function registerMapRoutes(app: Express, { store, file, maps, stats }: Ma
   for (const kind of railwayKinds) app.get("/api/railway/" + kind, route(async (req,res) => {
     const visitorConfig=visitor && kind === "config";
     const summarize=kind === "systems" && (visitor || req.query.summary === "1");
-    const data=await railway(kind,store.cfg.railwayUrl,refresh(req));
+    const data=await railway(kind,store.cfg.railwayUrl,refresh(req),maps.remote);
     const payload = visitorConfig ? { mapStyle: styleFrom(data) } :
       summarize && Array.isArray(data) ? data.map(s=>({id:s?.id,name:s?.name,hasLogo:!!logoData(s?.logoUrl)})):data;
-    res.set("Cache-Control","private, no-cache").json(payload);
+    stats.sendJSON(res.set("Cache-Control","private, no-cache"),payload);
   }));
 }

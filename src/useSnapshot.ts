@@ -4,6 +4,7 @@ import type { ViewStatus } from "./visitor";
 import { api, errorText } from "./utils/api";
 import {maintainReplays} from "./utils/replayCache";
 import {usePageVisible} from "./usePageVisible";
+import {visitorMetrics} from "./utils/performance";
 
 export function useSnapshot<T extends { status: ViewStatus }>(
   endpoint: string,
@@ -26,6 +27,7 @@ export function useSnapshot<T extends { status: ViewStatus }>(
       const suffix=!force && status?.settingsRevision ? "?settingsRevision="+status.settingsRevision+
         "&modelRevision="+status.modelRevision+"&generation="+status.generation : "";
       const info = await api<T>(endpoint+suffix, {
+        headers:__VISITOR__?visitorMetrics():undefined,
         signal: AbortSignal.timeout(12000)
       });
       if(suffix && old && "settings" in old && !("settings" in info))Object.assign(info,{settings:old.settings});

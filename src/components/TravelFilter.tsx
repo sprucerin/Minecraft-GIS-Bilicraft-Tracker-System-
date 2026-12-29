@@ -11,7 +11,6 @@ type Numeric="speed"|"gate"|"displacement"|"back";
 type Optional=Exclude<JumpKind,"speed">;
 type Values=Record<Numeric,number> & {sensitivity:number;on:Record<Optional,boolean>};
 const noZones:TeleportZone[]=[];
-type RailSource={id:string;worlds:string[]};
 function useSource<T extends {id:string}>(key:string,path:string,retry:number){
   const [source,receive]=useState<{key:string;data?:T}>();
   const visible=usePageVisible();
@@ -26,7 +25,7 @@ function useSource<T extends {id:string}>(key:string,path:string,retry:number){
         const data=await api<T>(path,{signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])});
         if(!signal.aborted)receive(prev=>prev?.key===key && prev.data?.id===data.id?prev:{key,data});
       }catch{
-        if(!signal.aborted)receive({key});
+        if(!signal.aborted)receive(prev=>prev?.key===key && prev.data?prev:{key});
       }
       if(!signal.aborted)timer=window.setTimeout(read,300000);
     }
@@ -42,7 +41,7 @@ export function profileValues(p:Profile,threshold=p.threshold):Values{
     on:{gate:!!p.radius,displacement:p.displacement!=null,back:!!p.back,zone:p.zones}};
 }
 
-export function useTravelFilter(sourceKey:string,zones=noZones,railConfigured=false,active?:Active,initial?:Values){
+export function useTravelFilter(sourceKey:string,zones=noZones,active?:Active,initial?:Values){
   const [manual,set]=useState<Values>(initial??{speed:defaultAnalysisSpeed,gate:0,displacement:Infinity,back:0,sensitivity:50,
     on:{gate:false,displacement:false,zone:false,back:false}});
   const [override,adjust]=useState<{key:string;level:number}>();
@@ -57,8 +56,8 @@ export function useTravelFilter(sourceKey:string,zones=noZones,railConfigured=fa
   const level=useMemo(()=>(n:number)=>modelKey?adjust({key:modelKey,level:n}):set(old=>({...old,sensitivity:n})),[modelKey]);
   const [retry,reload]=useState(0);
   const enabled=values.on.gate && values.gate>0;
-  const result=useSource<GateCatalog>(enabled?sourceKey:"","analysis/gates",retry);
-  const rail=useSource<RailSource>(railConfigured?sourceKey:"","analysis/rail",retry);
+  const needsCatalog=enabled || (values.on.zone && zones.length>0);
+  const result=useSource<GateCatalog>(needsCatalog?sourceKey:"","analysis/gates",retry);
   return useMemo(()=>{
     const {speed,on}=values;
     const catalog=result?.data;
@@ -69,8 +68,8 @@ export function useTravelFilter(sourceKey:string,zones=noZones,railConfigured=fa
     const rule:AnalysisRule={speed,threshold,radius,catalog,displacement,back,zones:on.zone?zones:undefined};
     const q=new URLSearchParams({teleportSpeed:String(speed)});
     if(modelKey)q.set("model",modelKey);
-    if(radius && catalog){q.set("gateRadius",String(radius));q.set("gateId",catalog.id)}
-    if(rail?.data)q.set("railId",rail.data.id);
+    if(radius && catalog)q.set("gateRadius",String(radius));
+    if(catalog)q.set("gateId",catalog.id);
     if(Number.isFinite(displacement))q.set("displacement",String(displacement));
     if(on.zone)q.set("zones","1");
     if(back)q.set("back",String(back));
@@ -79,14 +78,13 @@ export function useTravelFilter(sourceKey:string,zones=noZones,railConfigured=fa
     const replayQuery=q.toString();
     q.set("threshold",String(threshold));
     const unavailable=gateWorlds.filter(w=>!catalog?.worlds[w]);
-    const loading=enabled&&!result || railConfigured&&!rail;
-    const warning=loading?"正在读取判定数据…":[
-      enabled && unavailable.length?unavailable.join("、")+" 星门数据不可用。":"",
-      railConfigured && !rail?.data?.worlds.length?"铁路数据不可用。":""
-    ].join("");
+    // History views can render with the available evidence. Keep model reviews
+    // and final administrator exports gated until gate data settles.
+    const loading=enabled&&!result;
+    const warning=needsCatalog && !result?"正在后台读取星门数据…":needsCatalog && unavailable.length?unavailable.join("、")+" 星门数据不可用。":"";
     return {values,set,level,active,rule,zoneCount:zones.length,query:q.toString(),replayQuery,warning,loading,
-      railWorlds:rail?.data?.worlds, retry:()=>reload(v=>v+1)};
-  },[values,result,enabled,zones,rail,railConfigured,modelKey,level,active]);
+      retry:()=>reload(v=>v+1)};
+  },[values,result,enabled,needsCatalog,zones,modelKey,level,active]);
 }
 export type TravelFilterState=ReturnType<typeof useTravelFilter>;
 
@@ -94,7 +92,7 @@ const checks:Record<JumpKind,{label:string;help:string}>={
   speed:{label:"传送参考速度",help:"以三维位移除以上一点结束停留后的移动时间，计分间隔至少 0.25 秒。达到传送参考速度得 17 分，速度越高越接近 34 分。结合前后速度突变、转向和极端速度加分，连续同向移动会扣分。红色代表以速度或突变为主要依据。"},
   gate:{label:"星门判定半径",help:"按两端与最近星门的水平距离加分。两端靠近不同星门最强，只有一端靠近次之，两端在同一星门附近仅弱加分。越靠近半径边缘分数越低，填 0 关闭。"},
   displacement:{label:"传送参考位移",help:"三维位移等于传送参考位移时加 4 分，距离越远越接近 8 分。留空可关闭位移加分。"},
-  zone:{label:"传送区识别",help:"按同世界的 X、Z 坐标检查起终点，包含矩形边界。两端位于不同区域加分最多，同一区域内移动仅弱加分。经过但未在区内起落不加分。"},
+  zone:{label:"传送区识别",help:"按同世界的 X、Z 坐标检查起终点，包含矩形边界。两端位于不同区域加分最多，同一区域内移动仅弱加分。经过但未在区内起落不加分。与本世界星门同名的传送区归入对应星门，保留原评分。"},
   back:{label:"/back 返回识别",help:"比较本次终点和最近 8 次候选的起点，按三维距离、历史分数、顺序和时间衰减，取最强一项。换世界、离线或断点后重新计，填 0 关闭。"}
 };
 
@@ -142,7 +140,7 @@ function Field({kind,filter}:{kind:JumpKind;filter:TravelFilterState}){
 }
 
 export function TravelFilter({filter}:{filter:TravelFilterState}){
-  const {warning,loading,retry,railWorlds}=filter;
+  const {warning,loading,retry}=filter;
   return <details className="settingDisclosure travelDisclosure">
     <summary><ChevronRight aria-hidden/>传送识别设置</summary>
     <div className="travelFilter">
@@ -151,8 +149,7 @@ export function TravelFilter({filter}:{filter:TravelFilterState}){
       {filter.active?<div className="lockedModel"><b>{modes[filter.active.mode]} · 已启用</b>
         <span>使用训练时的特征设置。可调整灵敏度，或在「传送识别」中恢复手动规则。</span>
       </div>:(Object.keys(checks) as JumpKind[]).map(kind=><Field key={kind} kind={kind} filter={filter}/>)}
-      <div className="railAnalysis">铁路匹配修正<Help label="铁路匹配修正">自动读取已配置的铁路数据，与图层开关无关。启用时检查两端 12 米内轨道的距离、双向走向、连通性和所需速度，最多抵扣 36 分。数据缺失时该项为 0 分。</Help>
-        <span>{railWorlds?.length?railWorlds.join(" · "):loading?"读取中":"未启用"}</span></div>
+      <small>乘客名单确认的乘车移动优先于传送判定，不受灵敏度影响。</small>
       {warning && <small role="status">{warning}{!loading && <button type="button" onClick={retry}>重试</button>}</small>}
     </div>
   </details>;

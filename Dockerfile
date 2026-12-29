@@ -31,7 +31,7 @@ COPY --from=training /app/.venv .venv/
 COPY training/train.py training/
 COPY --from=build /app/dist/public dist/public/
 COPY --from=build /app/dist/visitor dist/visitor/
-COPY --from=build /app/dist/THIRD-PARTY-NOTICES.txt /app/dist/deploy.cjs dist/
+COPY --from=build /app/dist/THIRD-PARTY-NOTICES.txt /app/dist/deploy.cjs /app/dist/statistics-worker.cjs dist/
 USER 10001:10001
 RUN node -e "require('node:sqlite')" && .venv/bin/python -I -B -c "import lightgbm,numpy,optuna,sklearn"
 EXPOSE 3000 3001

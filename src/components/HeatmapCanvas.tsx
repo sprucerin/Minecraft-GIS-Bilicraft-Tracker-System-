@@ -137,7 +137,7 @@ export function HeatmapCanvas({
       <button disabled={empty || !key} onClick={openVideo}><Video />导出视频</button>
     </div>}>
       <WorldTimeGroup world={world} onWorld={setWorld} range={range} zone={app.timeZone} change={change}/>
-      <details className="group radarList" open><summary><Radar/>在线玩家 · {online.length}</summary>
+      <details className="group radarList" open><summary><Radar/>{app.status.feed?.state==="lost" || app.status.feed?.state==="delayed"?"上次在线":"在线玩家"} · {online.length}</summary>
         <input placeholder="搜索当前世界玩家" value={search} onChange={e => find(e.target.value)} />
         {online.filter(p => p.name.toLowerCase().includes(search.toLowerCase())).map(p => <div className="row" key={p.name}>
           <button className="radarPlayer" title={"定位 " + p.name} onClick={() => locate({
@@ -146,7 +146,7 @@ export function HeatmapCanvas({
           })}><Locate /><span>{p.name}</span>{p.isAfk && <small>挂机</small>}</button>
           <button title="查看轨迹" aria-label={"查看 " + p.name + " 的轨迹"} className="icon" onClick={() => replay(p.name)}><Route /></button></div>)}
       </details>
-      <LayerList layers={layers} set={setLayers}/>
+      <LayerList layers={layers} set={setLayers} railway={app.map.railway}/>
       <details className="group"><summary><SlidersHorizontal />热力图外观</summary>
         <label>配色方案<select value={style.colorPalette} onChange={e => setStyle({
             ...style,

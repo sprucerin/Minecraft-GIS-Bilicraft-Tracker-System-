@@ -5,9 +5,10 @@ import type {ComparisonMode,Distribution,Example,Features,Sample,Tag,Target} fro
 import type {AnalysisRule,ScoreDetail} from "../../src/travel.ts";
 import {distance,type Point} from "../../src/shared.ts";
 import {metersPerSecond} from "../../src/utils/track.ts";
-import {asPoint,fields,type Store} from "../store.ts";
+import {rideEvidence} from "../rideEvidence.ts";
+import {asPoint,fields,replayFields,type Store} from "../store.ts";
 import {scoreStream} from "../travelScore.ts";
-import {treeScore,tuned} from "./predict.ts";
+import {modelTrees,treeScore,tuned} from "./predict.ts";
 import type {TrainingRun} from "../../src/learning.ts";
 
 export type Mark={key:string;tag:Tag;test:boolean;challenge?:boolean;reviewOnly?:boolean;updated:number;time:number};
@@ -51,10 +52,11 @@ export function lookup(store:Store,target:Target|string,marks:Map<string,Mark>){
 export function identity(pair:Pair){
   return {key:keyFor(pair),time:pair.b.timestamp,reserved:reserved(groupFor(pair.name,pair.b.sessionStart))};
 }
-type Move=Pair & {time:number;ms:number;meters:number;world:string};
-function move(pair:Pair):Move{
+type Move=Pair & {confirmedRide:boolean;time:number;ms:number;meters:number;world:string};
+function move(pair:Pair,riding:ReturnType<typeof rideEvidence>,reset:boolean):Move{
   const {a,b}=pair;
-  return {...pair,time:b.timestamp,ms:b.timestamp-a.endTime,meters:distance(a,b),world:b.world};
+  return {...pair,confirmedRide:riding(pair.name,b.sessionStart,b.world,b.id!,a,b,a.endTime,b.timestamp,a.railFixes,b.railFixes,reset),
+    time:b.timestamp,ms:b.timestamp-a.endTime,meters:distance(a,b),world:b.world};
 }
 function sample(m:Move,score:number,key:string,reason:string,tag?:Tag):Sample{
   return {id:m.b.id!,name:m.name,time:m.time,session:m.b.sessionStart,world:m.world,
@@ -72,6 +74,7 @@ async function scan(file:string,rule:AnalysisRule,marks:Map<string,Mark>,onlyMar
     const markedTimes=onlyMarked===true?new Set([...marks.values()].map(m=>m.time)):undefined;
     let group="",isTest=false,targeted=false;
     const stream=scoreStream<Move>(rule,(m,detail,features)=>{
+      if(m.confirmedRide)return;
       const key=keyFor(m),mark=marks.get(key);
       if(onlyMarked!=="all" && !!mark!==onlyMarked)return;
       visit({...m,sample:sample(m,detail.score,key,"",mark?.tag),detail,features:features!,reserved:isTest,targeted});
@@ -81,7 +84,8 @@ async function scan(file:string,rule:AnalysisRule,marks:Map<string,Mark>,onlyMar
     // against the same snapshot. The endpoint hash is still checked below.
     const scope=markedTimes?
       " WHERE sessionStart IN (SELECT sessionStart FROM points WHERE timestamp IN (SELECT value FROM json_each(?)))":"";
-    const rows=db.prepare("SELECT name,"+fields+" FROM points"+scope+" ORDER BY name,timestamp,id");
+    const rows=db.prepare("SELECT name,"+replayFields+" FROM points"+scope+" ORDER BY name,timestamp,id");
+    const riding=rideEvidence(q=>db.prepare(q));
     const params=markedTimes?[JSON.stringify([...markedTimes])]:[];
     for(const row of rows.iterate(...params)){
       if(++n%1500===0){await pause();signal.throwIfAborted()}
@@ -93,7 +97,7 @@ async function scan(file:string,rule:AnalysisRule,marks:Map<string,Mark>,onlyMar
         previous=undefined;reset=true;
       }
       if(linked(previous,b)){
-        stream.add(move({name,a:previous,b}),reset);
+        stream.add(move({name,a:previous,b},riding,reset),reset);
         reset=false;
       }else reset=true;
       previous=b;
@@ -119,7 +123,7 @@ export async function collect(file:string,rule:AnalysisRule,marks:Map<string,Mar
 }
 
 function judgments(s:Sample,f:Features,run:TrainingRun){
-  const tree=treeScore(run.trees,f),opt=tuned(f,run.tuning).score;
+  const tree=treeScore(modelTrees(run),f),opt=tuned(f,run.tuning).score;
   const votes:Record<ComparisonMode,boolean>={
     speed:f.v>run.profile.speed,manual:s.score>=run.results.manual.threshold,
     tuned:opt>=run.results.tuned.threshold,tree:tree>=run.results.tree.threshold
@@ -179,7 +183,7 @@ export async function candidates(file:string,rule:AnalysisRule,marks:Map<string,
       // Blind strata use only observations, never fitted scores or predicted labels.
       if(!e.targeted)offer(s,"随机盲测",Math.random());
       else {
-        const special=f.linked>0 || f.back>0 || f.gate>0 || f.zone>6;
+        const special=f.back>0 || f.gate>0 || f.zone>6;
         if(special)offer(s,"环境",Math.random());
         if(f.v>60)offer(s,"高速",Math.random());
         else if(f.v>=25 || f.ratio>=4 && f.d>=25)offer(s,"低速突变",Math.random());
@@ -195,7 +199,7 @@ export async function candidates(file:string,rule:AnalysisRule,marks:Map<string,
     offer(s,"接近阈值",Math.random()*5-Math.abs(ml-boundary));
     if(prediction?.disagreement)offer(s,"模型分歧",Math.abs(ml-prediction.opt)+Math.random()*10);
     if(f.v>=25 && f.v<=95 || f.v<60 && f.ratio>=4 && f.d>=25)offer(s,"速度边界",Math.random());
-    if(f.back>0 || f.gate>0 || f.rail>5 || f.vertical>60 || f.zone>6 || (f.angle>120 && f.v>20))
+    if(f.back>0 || f.gate>0 || f.vertical>60 || f.zone>6 || (f.angle>120 && f.v>20))
       offer(s,"特殊运动",Math.random());
   });
   const result:Sample[]=[],seen=new Set<string>();
@@ -223,16 +227,17 @@ export async function candidates(file:string,rule:AnalysisRule,marks:Map<string,
 }
 
 export function example(store:Store,pair:Pair,rule:AnalysisRule,marks:Map<string,Mark>):Example{
+  const riding=rideEvidence(q=>store.sql(q));
   const {name,a,b}=pair,key=keyFor(pair);
   const rows:Point[]=[],speeds:Example["speeds"]=[];
   let index=-1,previous:Point|undefined,reset=true,found:Omit<Example,"rows"|"speeds"|"index">|undefined;
   const stream=scoreStream<Move>(rule,(m,detail,features)=>{
     found={sample:sample(m,detail.score,key,"",marks.get(key)?.tag),detail,features:features!};
   },{features:true,include:m=>m.b.id===b.id,explain:"full"});
-  for(const row of store.sql("SELECT "+fields+" FROM points WHERE name=? AND sessionStart=? AND timestamp>=? ORDER BY timestamp,id").iterate(name,b.sessionStart,b.sessionStart)){
+  for(const row of store.sql("SELECT "+replayFields+" FROM points WHERE name=? AND sessionStart=? AND timestamp>=? ORDER BY timestamp,id").iterate(name,b.sessionStart,b.sessionStart)){
     const p=asPoint(row);
     if(linked(previous,p)){
-      stream.add(move({name,a:previous,b:p}),reset);
+      stream.add(move({name,a:previous,b:p},riding,reset),reset);
       reset=false;
     }else reset=true;
     if(p.world===b.world && p.endTime>=a.endTime-30000 && p.timestamp<=b.timestamp+30000){
@@ -240,7 +245,7 @@ export function example(store:Store,pair:Pair,rule:AnalysisRule,marks:Map<string
       // The first visible point may have a real predecessor outside the clip.
       // No observed duration (or a structural break) means no speed estimate.
       speeds.push(!reset && previous && p.timestamp>previous.endTime?metersPerSecond(previous,p):null);
-      rows.push({...p,isBreak:reset || !rows.length});
+      rows.push({...p,railFixes:undefined,isBreak:reset || !rows.length});
     }
     previous=p;
     if(found && p.timestamp>b.timestamp+30000)break;

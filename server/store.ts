@@ -1,4 +1,5 @@
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import {confirmsRide} from "../src/ride.ts";
 import { defaults, AFK_MS, normalizeUUID, distance } from "../src/shared.ts";
 import type { PlayerStats, PlayerTrajectoryPoint as Point, ServerEventLog, MonitorSettings } from "../src/types.ts";
 import { isValidCoordinate } from "../src/types.ts";
@@ -27,14 +28,24 @@ export type Player = PlayerStats & {
   idleMs: number;
   unlocated?: boolean;
 };
-export const fields = "id,x,y,z,world,timestamp,endTime,repeatCount,isBreak,sessionStart";
+export const fields = "id,x,y,z,world,timestamp,endTime,repeatCount,isBreak,sessionStart,id IN (SELECT pointId FROM clipped_idle) AS clippedIdle";
+// Replay and backup keep the full samples. Scoring omits track polylines.
+export const moveFixes = `(SELECT json_group_array(json_remove(sample,'$.via') ORDER BY at)
+  FROM rail_fixes WHERE pointId=points.id) AS fixes`;
+export const replayFields = fields + ",(SELECT json_group_array(json(sample) ORDER BY at) FROM rail_fixes WHERE pointId=points.id) AS fixes";
 
 export function asPoint(r: Record<string, unknown>): Point {
+  if("fixes" in r){
+    if(r.fixes && r.fixes!=="[]")r.railFixes=JSON.parse(String(r.fixes));
+    delete r.fixes;
+  }
+  const clipped=!!r.clippedIdle;
+  delete r.clippedIdle;
   const p = r as unknown as Point;
   return {
     ...p,
     isBreak: !!p.isBreak,
-    isAfk: p.endTime - p.timestamp >= AFK_MS
+    isAfk: clipped || p.endTime - p.timestamp >= AFK_MS
   };
 }
 
@@ -82,6 +93,7 @@ export class Store {
   heatRevision = 1;
   generation = Date.now();
   pointCount = 0;
+  sourceStale = false;
   // Stable across service restarts, invalidated transactionally with destructive data changes.
   get snapshotId() {
     return this.get("snapshotId", "");
@@ -106,6 +118,9 @@ export class Store {
       CREATE INDEX IF NOT EXISTS map_time ON points(world,endTime);
       CREATE INDEX IF NOT EXISTS map_xz ON points(world,x,z);
       CREATE INDEX IF NOT EXISTS changed ON points(world,ver);
+      CREATE TABLE IF NOT EXISTS rail_fixes(
+        pointId INTEGER NOT NULL REFERENCES points(id) ON DELETE CASCADE,
+        at INTEGER NOT NULL, sample TEXT NOT NULL, PRIMARY KEY(pointId,at)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS alert_points(pointId INTEGER PRIMARY KEY REFERENCES points(id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS removed(id INTEGER PRIMARY KEY,ver INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS removed_rev ON removed(ver);
@@ -113,6 +128,16 @@ export class Store {
         id TEXT PRIMARY KEY,playerName TEXT NOT NULL REFERENCES players(name) ON DELETE CASCADE,
         startTime INTEGER NOT NULL,endTime INTEGER, durationSeconds REAL NOT NULL,world TEXT NOT NULL,distance REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS session_time ON sessions(playerName,startTime);
+      CREATE TABLE IF NOT EXISTS session_gaps(
+        sessionId TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        since INTEGER NOT NULL, until INTEGER NOT NULL, PRIMARY KEY(sessionId,since));
+      -- Supplemental facts for clipped exports only. Ordinary observations
+      -- retain the same schema and ordering, including on legacy databases.
+      CREATE TABLE IF NOT EXISTS clipped_idle(pointId INTEGER PRIMARY KEY REFERENCES points(id) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS session_entries(
+        sessionId TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, arrival INTEGER NOT NULL, meters REAL NOT NULL);
+      CREATE TABLE IF NOT EXISTS rail_prefix(
+        name TEXT PRIMARY KEY REFERENCES players(name) ON DELETE CASCADE, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,json TEXT NOT NULL);
       PRAGMA user_version=1;
     `);
@@ -206,10 +231,14 @@ export class Store {
     const row = this.sql("SELECT json FROM players WHERE name=?").get(name);
     if (row) return JSON.parse(String(row.json));
   }
+  // A passenger observation may revise the classification of recent moves.
+  markPlayerChanged(name:string){
+    this.dirty.add(name);
+    if(!this.db.isTransaction)this.publishPlayers(false);
+  }
   put(p: Player) {
     this.sql("INSERT INTO players VALUES(?,?) ON CONFLICT(name) DO UPDATE SET json=excluded.json").run(p.name, JSON.stringify(p));
-    this.dirty.add(p.name);
-    if(!this.db.isTransaction)this.publishPlayers(false);
+    this.markPlayerChanged(p.name);
   }
   last(name: string) {
     const row = this.sql("SELECT " + fields + " FROM points WHERE name=? ORDER BY timestamp DESC,id DESC LIMIT 1").get(name);
@@ -285,6 +314,15 @@ export class Store {
           this.pointCount -= p.pointsCount;
           this.sql("DELETE FROM players WHERE name=?").run(p.name);
         }
+        // Events have no FK. Remove matching activity even if the player
+        // has already been deleted. Keep internal audit events separate.
+        for(const row of this.sql("SELECT seq,json FROM events").all()){
+          const event=JSON.parse(String(row.json));
+          const n=event.playerName;
+          if(event.type?.startsWith("player_") && typeof n==="string" &&
+              (mode==="block"?n.toLowerCase()===lower:n===name))
+            this.sql("DELETE FROM events WHERE seq=?").run(row.seq);
+        }
         this.resetVersion();
       }
       this.log("system", name + {
@@ -296,7 +334,7 @@ export class Store {
   }
 
   // Elapsed time is always the observed interval, never callback count × current setting.
-  observe(o: Observation, cfg: MonitorSettings) {
+  observe(o: Observation, cfg: MonitorSettings, recovered=false) {
     const t = o.timestamp,
       end = o.endTime,
       n = o.name;
@@ -327,7 +365,14 @@ export class Store {
     }
     if (t < p.lastSeen) throw Error("时间戳顺序异常");
     const maxGap = Math.max(45000, cfg.pollIntervalSec * 2500);
-    if (p.isOnline && (t - p.lastSeen > maxGap || o.sessionStart != null && o.sessionStart !== p.currentSessionStart)) this.closeSession(p, false);
+    const gap = t-p.lastSeen;
+    const identity = (!p.uuid || !o.uuid || p.uuid===o.uuid) &&
+      (!p.account || !o.account || p.account.toLowerCase()===o.account.toLowerCase());
+    const plausible = p.currentWorld===o.world && (p.unlocated || o.hidden ||
+      Math.hypot(o.x-p.lastX,o.y-p.lastY,o.z-p.lastZ)<=cfg.teleportSpeedThreshold*gap/1000);
+    const resume = recovered && identity && plausible && gap<=Math.max(180000,maxGap);
+    if (p.isOnline && ((recovered ? !resume : gap>maxGap) ||
+        o.sessionStart != null && o.sessionStart !== p.currentSessionStart)) this.closeSession(p, false);
     const fresh = !p.isOnline;
     if (fresh) {
       p.isOnline = true;
@@ -337,7 +382,10 @@ export class Store {
       this.log("player_online", n + " 上线", n, o.world);
     }
     const start = p.currentSessionStart!;
-    const dt = end - (fresh ? t : p.lastSeen);
+    const interrupted = !fresh && resume && gap>0;
+    if(interrupted)this.sql("INSERT INTO session_gaps VALUES(?,?,?)").run(n+"-"+start,p.lastSeen,t);
+    // Keep the original wall clock bounds for range queries and replay.
+    const dt = end - (fresh || interrupted ? t : p.lastSeen);
     p.onlineMs += dt;
     const wasIdle = p.isAfk;
     const visible = !o.hidden && isValidCoordinate(o.x, o.z, o.world);
@@ -354,11 +402,13 @@ export class Store {
         endTime: end,
         repeatCount: o.repeatCount ?? 0,
         sessionStart: start,
-        isBreak: fresh || o.isBreak || p.unlocated || p.currentWorld !== o.world
+        isBreak: fresh || interrupted || o.isBreak || p.unlocated || p.currentWorld !== o.world
       };
       const d = last ? distance(last, q) : 0;
       // Keep structural breaks separate from the adjustable playback speed filter.
-      const teleport = last && d > cfg.teleportSpeedThreshold * (t - last.endTime) / 1000;
+      const teleport = last && d > cfg.teleportSpeedThreshold * (t - last.endTime) / 1000 &&
+        !confirmsRide(last,q,last.endTime,t,this.sql("SELECT sample FROM rail_fixes WHERE pointId=? AND at BETWEEN ? AND ? ORDER BY at")
+          .all(last.id!,last.endTime,t).map(row=>JSON.parse(String(row.sample))));
       if (last && !q.isBreak && !teleport && (d === 0 || d < cfg.minMovementThreshold)) {
         const before = last.endTime - last.timestamp;
         stationary = end - last.timestamp;
@@ -397,7 +447,7 @@ export class Store {
     this.trim(p, cfg.maxHistoryPointsPerPlayer);
     this.put(p);
   }
-  poll(samples: Observation[]) {
+  poll(samples: Observation[], recovered=false) {
     this.tx(() => {
       const blocked = new Set(this.cfg.blacklist.map(n => n.toLowerCase()));
       const seen = new Set<string>();
@@ -409,7 +459,7 @@ export class Store {
           heatChanged=true;
         }
         seen.add(row.name);
-        this.observe(row, this.cfg);
+        this.observe(row, this.cfg, recovered);
       }
       for (const p of this.online()) if (!seen.has(p.name)) this.closeSession(p);
       if(heatChanged)this.sql("DELETE FROM removed WHERE ver<?").run(this.heatRevision - 120);

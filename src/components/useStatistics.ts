@@ -6,13 +6,13 @@ import {api,errorText,query,rangeTime,type Range} from "../utils/api";
 
 export type Result = { from: number; to: number; players: PlayerStats[] };
 
-export function useStatistics(app: ViewState, active: boolean, range: Range) {
+export function useStatistics(app: ViewState, active: boolean, range: Range, roster=false) {
   const windowQuery = query(range, "all");
   const filter = windowQuery && windowQuery + "&" + app.travel.query;
   const zoneKey = "viewRevision" in app ? app.viewRevision : app.status.settingsRevision;
   // Background refreshes may rotate the railway and gate catalogue IDs. Only
   // explicit filter changes or replacing the database should reset the view.
-  const scope = JSON.stringify([app.status.snapshotId, app.status.generation, windowQuery,
+  const scope = JSON.stringify([app.status.snapshotId, app.status.generation, windowQuery,roster,
     "settings" in app ? app.travel.values : null]);
   const [result, set] = useState<Result & { scope: string }>();
   const [error, fail] = useState("");
@@ -23,7 +23,7 @@ export function useStatistics(app: ViewState, active: boolean, range: Range) {
   useEffect(() => {
     if(!visible)return;
     fail("");
-    if (!active || !filter || app.travel.loading) return;
+    if (!active || !filter) return;
     const controller = new AbortController();
     let completed:number|undefined;
     let timer: ReturnType<typeof setTimeout>;
@@ -33,7 +33,7 @@ export function useStatistics(app: ViewState, active: boolean, range: Range) {
         // A rolling interval changes even while collection is paused. Lifetime
         // rankings, however, only change with the roster or a new rule.
         if(all && completed===revision)return;
-        const data = await api<Result>("statistics?" + filter, { signal: controller.signal });
+        const data = await api<Result>("statistics?" + filter + (roster?"&roster=1":""), { signal: controller.signal });
         if (!controller.signal.aborted) {
           completed=revision;
           set({ ...data, scope });
@@ -51,7 +51,7 @@ export function useStatistics(app: ViewState, active: boolean, range: Range) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [active, visible, app.travel.loading, filter, zoneKey, scope, app.manual, range.kind, range.end]);
+  }, [active, visible, filter, zoneKey, scope, app.manual, range.kind, range.end]);
   const data = result?.scope === scope ? result : undefined;
   const players = useMemo(() => {
     const live = new Map(app.players.map(p => [p.name,p]));

@@ -12,7 +12,7 @@ import type { MapMarkerItem, PlayerStats } from "../types.ts";
 import { toMap, type Bounds } from "./coordinates.ts";
 
 export const defaultLayers = {
-  grid: true, markers: false, landmarks: true, stargates: true, rail: false, radar: false, light: 30, railWidth: 100, railAlpha: 85, overlap: false, trackWidth: 100, trackAlpha: 100, heatAlpha: 95
+  grid: true, markers: false, landmarks: true, stargates: true, rail: false, radar: false, light: 30, railWidth: 100, railAlpha: 85, trackWidth: 100, trackAlpha: 100, heatAlpha: 95
 };
 export type Layers = typeof defaultLayers;
 export type Vectors = { markers?: MapMarkerItem[]; rail?: Railway };

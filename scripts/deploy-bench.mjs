@@ -173,6 +173,49 @@ try {
   assert.ok((await api("database/import", backup)).ok);
   assert.equal((await (await api("status")).json()).status.totalDataPoints, before);
   await stop("SIGINT");
+  // Exercise the packaged worker in a separate process, including its
+  // sibling entry file. The extended run reproduces the 500k-point audit.
+  const large=process.argv.includes("--statistics");
+  const count=large?100:5,at=Date.now()-5100*10000;
+  const db=new Store(join(restore,"tracker.sqlite"));
+  try{
+    const players=Array.from({length:count},(_,i)=>({name:"Synth"+i,world:"Paralon",
+      x:8000+i*10,y:65.17,z:1000.23,timestamp:at,endTime:at}));
+    db.poll(players);
+    db.tx(()=>{
+      const insert=db.sql("INSERT INTO points(name,world,x,y,z,timestamp,endTime,repeatCount,isBreak,sessionStart,ver) VALUES(?,'Paralon',?,65.17,1000.23,?,?,0,0,?,1)");
+      for(let i=1;i<5000;i++)for(const p of players){
+        const time=at+10000*i;
+        insert.run(p.name,p.x+i,time,time,at);
+      }
+      for(const player of players){
+        const p=db.find(player.name);
+        db.sql("UPDATE sessions SET durationSeconds=49990,distance=4999 WHERE playerName=?").run(p.name);
+        db.put({...p,pointsCount:5000,lastSeen:at+49990000,onlineMs:49990000,totalOnlineSeconds:49990,
+          lastX:p.lastX+4999,totalDistanceTraveled:4999});
+      }
+      db.stopAll(false);
+    });
+  }finally{db.db.close()}
+  await start({BILICRAFT_DATA:restore});
+  async function stats(){
+    const t=performance.now();
+    const response=await viaProxy(visitor,"/api/statistics?timeRange=7d");
+    assert.equal(response.status,200,response.data.toString().slice(0,200));
+    const users=JSON.parse(response.data).players.filter(p=>p.name.startsWith("Synth"));
+    assert.equal(users.length,count);
+    assert.ok(users.every(p=>p.totalDistanceTraveled===4999));
+    return Math.round(performance.now()-t);
+  }
+  const cold=stats();
+  await delay(230);
+  const started=performance.now();
+  assert.equal((await viaProxy(visitor,"/api/public/status")).status,200);
+  const concurrent=Math.round(performance.now()-started);
+  const first=await cold,second=await stats();
+  console.log("Statistics worker (ms)",{points:count*5000,cold:first,warm:second,status:concurrent});
+  if(large && first>1000)assert.ok(concurrent<first/2,"status blocked by a cold statistics query");
+  await stop("SIGTERM");
   console.log("Deployment bundle OK: isolated init, storage, proxy, maps, auth, no-browser polling, backups, restore, health and shutdown.");
 } finally {
   if (child && child.exitCode === null) { child.kill(); await exit; }

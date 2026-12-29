@@ -85,7 +85,7 @@ function Evidence({data,blind,app}:{data:Example;blind:boolean;app:State}){
     ["三维位移",value(s.meters,"米")],["移动用时",value(s.ms/1000,"秒")],
     ["平均速度",s.ms>0?value(s.meters*1000/s.ms,"米/秒"):"—"],["海拔变化",value(f.vertical,"米")],
     ["前段速度",value(f.before,"米/秒")],["后段速度",value(f.after,"米/秒")],
-    ["转向角",value(f.angle,"°")],["轨道匹配",f.alignment<0?"—":value(f.alignment*100,"%")],
+    ["转向角",value(f.angle,"°")],["邻段速度中位数",value(f.median,"米/秒")],
     ["起点距星门",value(f.gateA,"米")],["终点距星门",value(f.gateB,"米")],
     ["起点区域",d.zoneFrom??"—"],["终点区域",d.zoneTo??"—"],["距历史起点",value(f.backD,"米")]
   ];

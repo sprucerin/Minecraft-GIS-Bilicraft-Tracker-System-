@@ -2,7 +2,7 @@ import {setImmediate} from "node:timers/promises";
 import {fields, asPoint, type Store} from "./store.ts";
 import {disconnected, distance, isIdle} from "../src/shared.ts";
 import {number,object} from "./validation.ts";
-import {alertPageSize as pageSize,normalizedLimits,validLimits,worlds,type AlertPage,type PositionAlert} from "../src/positionAlerts.ts";
+import {alertPageSize as pageSize,normalizedLimits,validLimits,worlds,type AlertPage,type PositionAlert,type Limits} from "../src/positionAlerts.ts";
 
 // A single rule set is shared by the installation. Keep only matching IDs so
 // merged stops, deletions and retention always reflect the original point.
@@ -71,6 +71,9 @@ function checkAlert(store:Store,input:unknown) {
   const id=number(point.id,1,Number.MAX_SAFE_INTEGER,true);
   const limits=request.limits;
   if (!validLimits(limits)) throw Error("无效的异常位置规则");
+  const saved=store.get<Limits|null>("positionLimits",null);
+  if(saved && JSON.stringify(normalizedLimits(saved))!==JSON.stringify(normalizedLimits(limits)))
+    throw Object.assign(Error("告警范围已修改，请刷新后重新核对"),{status:409});
   const row=store.sql("SELECT name,"+fields+" FROM points WHERE id=?").get(id);
   const keys=["name","world","x","y","z","timestamp","endTime","repeatCount"];
   if (!row || request.snapshotId!==store.snapshotId || keys.some(k=>row[k]!==point[k])) {
@@ -94,7 +97,9 @@ export function deleteAlert(store:Store,input:unknown) {
     const prev=left && asPoint(left), next=right && asPoint(right);
     const speed=store.cfg.teleportSpeedThreshold;
     // Replace the two local legs only. Earlier points might have been trimmed.
-    const removed=(prev && !disconnected(prev,p,speed)?distance(prev,p):0)
+    const entry=store.sql("SELECT * FROM session_entries WHERE sessionId=? AND arrival=?").get(name+"-"+p.sessionStart,p.timestamp);
+    if(entry)store.sql("DELETE FROM session_entries WHERE sessionId=?").run(entry.sessionId);
+    const removed=Number(entry?.meters??0)+(prev && !disconnected(prev,p,speed)?distance(prev,p):0)
       +(next && !disconnected(p,next,speed)?distance(p,next):0);
     if(store.sql("DELETE FROM points WHERE id=? AND name=?").run(id,name).changes!==1)throw Error("记录已更改");
     let joined=0;

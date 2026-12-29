@@ -26,12 +26,13 @@ export function useReplay(app:ViewState, active:boolean, names:string[], range:R
     // A changed scope, explicit refresh or reopening still revalidates it.
     if(historic)return "history:"+app.manual;
     const p=app.players.find(p=>p.name===n);
-    return JSON.stringify([p?.lastSeen,p?.isOnline,p?.pointsCount,p?.sessionCount,app.manual]);
+    const railRefresh=app.status.feed?.state==="lost" || app.status.feed?.state==="delayed";
+    return JSON.stringify([p?.lastSeen,p?.isOnline,p?.pointsCount,p?.sessionCount,app.manual,railRefresh?app.status.revision:0]);
   });
   const revision=JSON.stringify(stamps);
   const snapshot=app.status.snapshotId;
   const identity=JSON.stringify([names,filter,snapshot,app.status.generation]);
-  const {replayQuery,rule,loading:waiting}=app.travel;
+  const {replayQuery,rule}=app.travel;
   const scope=JSON.stringify([snapshot,app.status.generation,filter,replayQuery,
     "viewRevision" in app?app.viewRevision:app.status.settingsRevision]);
   const key=JSON.stringify([identity,scope]);
@@ -43,13 +44,26 @@ export function useReplay(app:ViewState, active:boolean, names:string[], range:R
     const id=setInterval(()=>tick(v=>v+1),30000);
     return ()=>clearInterval(id);
   },[active,visible,rolling]);
+  // A new scope cancels the group. Live revisions within that scope only
+  // replace the queued refresh, so a slow first response can still finish.
+  const wake=useRef<((state:{stamps:string[];players:ViewState["players"];historic:boolean})=>void) | undefined>(undefined);
   useEffect(()=>{
-    if(!active || !visible || waiting)return;
+    if(!active || !visible)return;
     const fresh=last.current!==key;
     if(fresh){busy(valid);fail("")}
     if(!valid){cache.current.clear();return}
     const ctrl=new AbortController();
-    const id=setTimeout(async()=>{
+    let latest={stamps,players:app.players,historic};
+    let running=false,queued=false;
+    let id:ReturnType<typeof setTimeout>;
+    const schedule=()=>{
+      if(running){queued=true;return}
+      clearTimeout(id);
+      id=setTimeout(read,100);
+    };
+    async function read(){
+      running=true;
+      const {stamps,players,historic}=latest;
       try{
         const q=new URLSearchParams(filter+"&"+replayQuery);
         q.set("sync","1");
@@ -66,7 +80,7 @@ export function useReplay(app:ViewState, active:boolean, names:string[], range:R
           const stamp=stamps[i];
           // Keep the entire group on one window. Unchanged players need no
           // request until that window actually clips a session or a point.
-          const lastSeen=app.players.find(p=>p.name===name)?.lastSeen??0;
+          const lastSeen=players.find(p=>p.name===name)?.lastSeen??0;
           if(!historic && memo?.stamp===stamp && (!bounds || (memo.from<=bounds[0] && lastSeen<=memo.to &&
               lastSeen<=bounds[1] && bounds[0]<=Math.min(memo.data.sessions.at(-1)?.startTime??Infinity,
               memo.data.trajectory[0]?.timestamp??Infinity)))){
@@ -93,11 +107,23 @@ export function useReplay(app:ViewState, active:boolean, names:string[], range:R
         set(old=>old.length===data.length && old.every((record,i)=>record===data[i])?old:data);
         last.current=key;loaded(identity);fail("");
       }catch(e){if(!ctrl.signal.aborted)fail(errorText(e))}
-      finally{if(!ctrl.signal.aborted)busy(false)}
-    },100);
-    return ()=>{clearTimeout(id);ctrl.abort()};
-  },[active,visible,key,revision,minute,waiting]);
-  // Never label the previous group's lanes with a newly selected roster.
-  const ready=reset===identity && last.current===key && !waiting;
-  return {records:ready?records:empty,ready,loading:waiting || loading,error:!filter?"请确认起止时间":error,reset};
+      finally{
+        running=false;
+        if(!ctrl.signal.aborted){
+          busy(false);
+          if(queued){queued=false;schedule()}
+        }
+      }
+    }
+    wake.current=state=>{latest=state;schedule()};
+    schedule();
+    return ()=>{wake.current=undefined;clearTimeout(id);ctrl.abort()};
+  },[active,visible,key]);
+  useEffect(()=>{
+    wake.current?.({stamps,players:app.players,historic});
+  },[revision,minute]);
+  // Keep the current group during a timed run or encode. A different roster,
+  // time window or database must never inherit the previous group's lanes.
+  const ready=reset===identity && (!active || last.current===key);
+  return {records:ready?records:empty,ready,loading,error:!filter?"请确认起止时间":error,reset};
 }

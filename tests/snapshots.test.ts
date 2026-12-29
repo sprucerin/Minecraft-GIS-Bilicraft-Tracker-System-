@@ -147,7 +147,7 @@ test("a gap exactly at the limit counts, exceeding it starts a new session", t =
   assert.equal(p.sessionCount, 2);
   assert.equal(p.totalDistanceTraveled, 1);
 });
-test("third failed poll closes the session at the last observation", async t => {
+test("third failed poll preserves the last observations, recovery excludes the gap", async t => {
   const db = new Store(":memory:");
   const endpoint = createServer((_, response) => {
     response.writeHead(503);
@@ -173,10 +173,16 @@ test("third failed poll closes the session at the last observation", async t => 
   for (let i = 1; i <= 3; i++) {
     await timer.run();
     clearTimeout(timer.timer);
-    assert.equal(db.find("local-test")?.isOnline, i < 3);
+    assert.equal(db.find("local-test")?.isOnline,true);
+    assert.equal(timer.feed().state,i<3?"delayed":"lost");
   }
-  db.poll([sample(40000, 10)]);
+  db.poll([sample(40000, 10)],true);
   assert.equal(db.find("local-test")?.onlineMs, 10000);
   assert.equal(db.find("local-test")?.totalDistanceTraveled, 1);
-  assert.equal(trajectory(db, "local-test", {}).sessions[1].endTime, 10000);
+  const {sessions,trajectory:points}=trajectory(db,"local-test",{});
+  assert.equal(sessions.length,1);
+  assert.equal(sessions[0].durationSeconds,10);
+  assert.deepEqual(sessions[0].gaps,[[10000,40000]]);
+  assert.ok(points.at(-1)?.isBreak);
+  assert.equal(timer.metrics.report().pollHours[0].http,3);
 });

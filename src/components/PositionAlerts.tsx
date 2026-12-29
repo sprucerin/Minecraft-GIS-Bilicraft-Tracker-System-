@@ -31,7 +31,7 @@ function Results({app,active,limits}:{limits:Limits} & PageProps) {
   const revision=useRef(app.status.heatRevision);
   revision.current=app.status.heatRevision;
   const visible=usePageVisible();
-  useEffect(()=>{show(undefined)},[active,limits,before,retry,app.manual,pending]);
+  useEffect(()=>{show(undefined)},[active,limits,before,retry,app.manual]);
   useEffect(()=>{
     if(!visible || !active || pending)return;
     const controller=new AbortController();

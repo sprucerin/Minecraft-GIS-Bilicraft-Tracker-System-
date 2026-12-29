@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {FolderOpen,Video} from "lucide-react";
-import {Modal,Toggle} from "./common";
-import {errorText,instant,local,localTimes} from "../utils/api";
+import {Modal,TimeField,Toggle} from "./common";
+import {customRange,errorText,instant,rangeInZone,rangeTime} from "../utils/api";
 import {showTiming,videoClock,replayTiming,type TimingInput} from "../utils/replayTiming";
 import type {ReplayJob} from "../map/replayScene";
 import type {Profile} from "../map/encodeVideo";
@@ -27,11 +27,9 @@ export function VideoExportModal({job,close}:{job:ReplayJob|HeatView;close:()=>v
   const [full,setFull]=useState(false);
   const [border,setBorder]=useState<Bounds>();
   const [borderError,borderFail]=useState("");
-  const [start,setStart]=useState(()=>heat?local(heat.from):"");
-  const [later,setLater]=useState(()=>!!heat && localTimes(start)[1]===heat.from);
+  const [range,setRange]=useState(()=>customRange());
+  const period=rangeInZone(range);
   const [mode,setMode]=useState<HeatMode>("blend");
-  const [end,setEnd]=useState(()=>heat?local(heat.to):"");
-  const [endLater,setEndLater]=useState(()=>!!heat && localTimes(end)[1]===heat.to);
   const [initial,setInitial]=useState("0");
   const [halfLife,setHalfLife]=useState("");
   const [gain,setGain]=useState({accumulate:"1",trail:"5"});
@@ -48,10 +46,7 @@ export function VideoExportModal({job,close}:{job:ReplayJob|HeatView;close:()=>v
   const world=job.camera.world;
   const bounds=full?border:undefined;
   const {width,height}=videoSize(preset,bounds);
-  const times=localTimes(start);
-  const from=times[later && times.length===2?1:0];
-  const ends=localTimes(end);
-  const to=ends[endLater && ends.length===2?1:0];
+  const from=rangeTime(period,"start"),to=rangeTime(period,"end");
   const length=mode==="blend"?Math.round(+minutes*60000)*Number(count):
     to-from-(mode==="accumulate"?Math.round(+initial*60000):0);
   const autoHalfLife=Number.isFinite(length)?Math.max(1,Math.round(length/30000)):1;
@@ -122,7 +117,7 @@ export function VideoExportModal({job,close}:{job:ReplayJob|HeatView;close:()=>v
   }
   return <Modal title={heat?"导出热力图视频":"导出回放视频"} close={cancel}>
     {"axis" in job && <div className="videoRange">
-      <div className="row between"><b>完整时间轴</b><strong>{showTiming(job.seconds)} 秒 · {showTiming(job.rate)}×</strong></div>
+      <div className="row between"><b>回放时间轴</b><strong>{showTiming(job.seconds)} 秒 · {showTiming(job.rate)}×</strong></div>
       <small>{instant(job.axis.time(0))}<br/>{instant(job.axis.time(job.axis.length))}</small>
     </div>}
     <fieldset disabled={busy}>
@@ -134,16 +129,14 @@ export function VideoExportModal({job,close}:{job:ReplayJob|HeatView;close:()=>v
         <small className="modeHint">{mode==="blend"?"将记录分成连续时段，相邻两张热力图平滑交替。":
           mode==="accumulate"?"固定起点，随播放不断加入新点。首帧可先展示一段已有记录。":
           "每个点从出现时开始减弱。半衰期越长，拖尾保留越久。"}</small>
-        <label>{mode==="blend"?"首张开始时间":"开始时间"} · {displayZone()}
-          <input type="datetime-local" step="0.001" value={start} onChange={e=>{setStart(e.target.value);setLater(false)}}/>
-        </label>
-        {times.length===2 && <Toggle label="开始时刻采用第二次" on={later} change={setLater}/>}
-        {mode!=="blend" && <>
-          <label>结束时间 · {displayZone()}
-            <input type="datetime-local" step="0.001" value={end} onChange={e=>{setEnd(e.target.value);setEndLater(false)}}/>
-          </label>
-          {ends.length===2 && <Toggle label="结束时刻采用第二次" on={endLater} change={setEndLater}/>}
-        </>}
+        <div className="row between videoTimeZone"><small>{displayZone()}</small>
+          <button type="button" onClick={()=>setRange(customRange(heat.from,heat.to))}>
+            {mode==="blend"?"使用地图开始时间":"使用地图时间范围"}
+          </button>
+        </div>
+        <TimeField field="start" label={mode==="blend"?"首张开始时间":"开始时间"} value={period} change={setRange}/>
+        {mode!=="blend" && <TimeField field="end" value={period} change={setRange}/>}
+        {mode==="blend" && from>=heat.to && <small className="warning">开始时间已到达或超出地图时段末尾，建议选择有记录的时刻。</small>}
         <div className="fields">
           {mode==="blend"?<>
             <label>每张覆盖时长（分钟）<input type="number" min="0" step="any" value={minutes} onChange={e=>setMinutes(e.target.value)}/></label>

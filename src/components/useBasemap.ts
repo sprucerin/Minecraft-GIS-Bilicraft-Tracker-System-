@@ -1,11 +1,14 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import {allowDirect,watchDirect} from "../map/railLink";
 import {unByKey} from "ol/Observable.js";
 import type { Engine } from "../map/engine";
 import {liveBasemap} from "../map/live";
 import {readSources} from "../utils/capture";
+import {mapLoaded} from "../utils/performance";
 
 export function useBasemap(engine: RefObject<Engine|null>, world:string, tag:string, active:boolean, configured:boolean) {
   const [label,set] = useState("");
+  const direct = useSyncExternalStore(watchDirect,allowDirect);
   useEffect(()=>{
     if (!active || !configured) { set(""); return; }
     const map = engine.current!.map;
@@ -14,6 +17,8 @@ export function useBasemap(engine: RefObject<Engine|null>, world:string, tag:str
     let base: ReturnType<typeof liveBasemap> | undefined;
     let timer:number, key="", title="", loading=false, failed=false;
     let detach = () => {};
+    const start=performance.now();
+    let measured=false;
     set("正在连接底图…");
     function schedule(delay:number) {
       clearTimeout(timer);
@@ -24,7 +29,8 @@ export function useBasemap(engine: RefObject<Engine|null>, world:string, tag:str
       if (document.hidden) {schedule(15000); return;}
       loading = true;
       try {
-        const sources=await readSources(world,signal,false);
+        let pending=false;
+        const sources=await readSources(world,signal,false,v=>{pending=v});
         signal.throwIfAborted();
         const next=sources.map(s=>s.key).join("/");
         if (key !== next || !base) {
@@ -33,7 +39,15 @@ export function useBasemap(engine: RefObject<Engine|null>, world:string, tag:str
           key=next;
           title=sources.map(s=>s.kind==="railway"?"铁路":"Dynmap").join(" + ")+" · 最高 "+base.minimum+" 米/像素";
           const current=base;
+          let loaded=false;
           const events=[
+            current.source.on("tileloadend",()=>{loaded=true}),
+            map.on("rendercomplete",()=>{
+              if(loaded && !measured && !failed && !document.hidden){
+                measured=true;
+                mapLoaded(performance.now()-start);
+              }
+            }),
             current.source.on("tileloaderror",()=>{
               if (signal.aborted || failed) return;
               failed=true;
@@ -47,13 +61,13 @@ export function useBasemap(engine: RefObject<Engine|null>, world:string, tag:str
             map.removeLayer(current.layer);
             current.dispose();
           };
-        } else {
+        } else if(!pending) {
           // A new key retains rendered tiles during revalidation.
           base.source.revalidate();
         }
         failed=false;
         set(title);
-        schedule(300000);
+        schedule(pending?5000:300000);
       } catch {
         if (!signal.aborted) {
           set(base?"底图暂时离线":"底图不可用 · 将重试");
@@ -72,6 +86,6 @@ export function useBasemap(engine: RefObject<Engine|null>, world:string, tag:str
       clearTimeout(timer);
       detach();
     };
-  },[active,configured,engine,tag,world]);
+  },[active,configured,direct,engine,tag,world]);
   return label || "坐标网格";
 }

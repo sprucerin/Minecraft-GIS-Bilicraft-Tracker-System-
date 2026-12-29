@@ -1,4 +1,5 @@
 import {featureKeys,type Features,type Tree,type Tuning,type TrainingRun,type Active,type FeatureKey} from "../../src/learning.ts";
+import {classify} from "../teleportPlaces.ts";
 import type {ScoreDetail} from "../../src/travel.ts";
 
 export type Deployed={mode:Active["mode"];run:TrainingRun};
@@ -19,22 +20,47 @@ export function tuned(f:Features,t:Tuning){
   const gate=t.gate*ramp(f.d,15)*ramp(f.v,12)*(f.same && x*y>0?6*Math.max(x,y):22*Math.max(x,y)+20*Math.min(x,y));
   const zone=f.zone*t.zone;
   const back=f.backT<0?0:t.back*40*ramp(f.d,15)*ramp(f.v,12)*f.backFit*2**(-f.backT/t.halfLife);
-  const rail=t.rail*f.rail,continuous=t.continuous*f.continuous;
+  const continuous=t.continuous*f.continuous;
   const strongest=Math.max(gate,zone,back);
   const mechanism=Math.min(44,strongest+.15*(gate+zone+back-strongest-Math.min(gate,zone,back)));
-  const deduction=Math.max(continuous,rail)+.15*Math.min(continuous,rail);
+  const deduction=continuous;
   const score=Math.round(100*clamp((speed+displacement+spike+turn+mechanism-deduction)/100));
-  const kind=strongest>=Math.max(6,displacement)?(gate===strongest?"gate":back===strongest?"back":"zone"):
-    displacement>=4?"displacement":"speed";
-  return {score,kind,speed,displacement,spike,extreme:extreme>32*change,turn,gate,zone,back,mechanism,rail,continuous,deduction} as const;
+  const kind=classify(gate,zone,back,displacement,!!f.same);
+  return {score,kind,speed,displacement,spike,extreme:extreme>32*change,turn,gate,zone,back,mechanism,continuous,deduction} as const;
+}
+
+// Legacy trees use the original 39-column order. Keep the saved arrays
+// intact for backup/rollback. A retired split becomes an unconditional
+// expectation over both branches using the recorded training proportions.
+const translated=new WeakMap<Tree[],Tree[]>();
+export const legacyWidth=39;
+const indexOf=(i:number)=>i<26?i:i<30 || i===37?-1:i===38?33:i-4;
+export function currentImportance(values:number[]){
+  return values.length===legacyWidth?values.filter((_,i)=>indexOf(i)>=0):values;
+}
+export function modelTrees(run:TrainingRun){
+  if(run.importance.length!==legacyWidth)return run.trees;
+  const cached=translated.get(run.trees);
+  if(cached)return cached;
+  function convert(t:Tree):Tree{
+    if(typeof t==="number")return t;
+    return [indexOf(t[0]),t[1],t[2],convert(t[3]),convert(t[4])];
+  }
+  const trees=run.trees.map(convert);
+  translated.set(run.trees,trees);
+  return trees;
 }
 
 export function treeScore(trees:Tree[],f:Features){
   let sum=0;
-  for(let node of trees){
-    while(typeof node!=="number")node=f[featureKeys[node[0]]]<=node[1]?node[3]:node[4];
-    sum+=node;
+  function value(node:Tree):number{
+    while(typeof node!=="number"){
+      if(node[0]<0)return node[2]*value(node[3])+(1-node[2])*value(node[4]);
+      node=f[featureKeys[node[0]]]<=node[1]?node[3]:node[4];
+    }
+    return node;
   }
+  for(const tree of trees)sum+=value(tree);
   return Math.round(100/(1+Math.exp(-sum)));
 }
 
@@ -46,11 +72,11 @@ export function explain(trees:Tree[],f:Features){
   let bias=0;
   const factorial=[1,1,2,6,24];
   const path=new Map<FeatureKey,[number,number]>();
-  function visit(node:Tree){
+  function visit(node:Tree,weight=1){
     if(typeof node==="number"){
       const entries=[...path],n=entries.length;
       for(let mask=0;mask<1<<n;mask++){
-        let value=node,k=0;
+        let value=node*weight,k=0;
         for(let i=0;i<n;i++){
           const known=(mask>>i)&1;
           value*=entries[i][1][known];k+=known;
@@ -64,10 +90,12 @@ export function explain(trees:Tree[],f:Features){
       }
       return;
     }
-    const [index,split,p,left,right]=node,key=featureKeys[index],saved=path.get(key);
+    const [index,split,p,left,right]=node;
+    if(index<0){visit(left,weight*p);visit(right,weight*(1-p));return}
+    const key=featureKeys[index],saved=path.get(key);
     const [prior,known]=saved??[1,1],goLeft=f[key]<=split;
-    path.set(key,[prior*p,goLeft?known:0]);visit(left);
-    path.set(key,[prior*(1-p),goLeft?0:known]);visit(right);
+    path.set(key,[prior*p,goLeft?known:0]);visit(left,weight);
+    path.set(key,[prior*(1-p),goLeft?0:known]);visit(right,weight);
     if(saved)path.set(key,saved);else path.delete(key);
   }
   for(const tree of trees)visit(tree);
@@ -77,11 +105,11 @@ export function explain(trees:Tree[],f:Features){
 export function predict(model:Deployed,detail:ScoreDetail,f:Features,explanation?:"full"|((score:number)=>boolean)){
   const {mode,run}=model,base=detail.score;
   if(mode==="tuned")Object.assign(detail,tuned(f,run.tuning));
-  else detail.score=treeScore(run.trees,f);
+  else detail.score=treeScore(modelTrees(run),f);
   if(explanation!=="full" && !explanation?.(detail.score))return;
   const {velocity,distance,radius,halfLife}=run.tuning;
   detail.prediction={base,mode};
   if(mode==="tuned")detail.prediction.references={velocity,distance,radius,halfLife};
   // Attribution is needed for the inspected segment only, not the entire replay.
-  else if(explanation==="full")Object.assign(detail.prediction,explain(run.trees,f));
+  else if(explanation==="full")Object.assign(detail.prediction,explain(modelTrees(run),f));
 }

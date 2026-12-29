@@ -13,7 +13,7 @@ import { localOnly } from "../localOnly.ts";
 export function createVisitorApp(services: MapServices, deployed: () => Deployed | undefined,
   frontend?: express.RequestHandler, access: express.RequestHandler = localOnly) {
   const { store, stats } = services;
-  const rules = playbackRules(store, deployed);
+  const rules = playbackRules(store, deployed,services.maps.remote);
   const app = express();
   app.disable("x-powered-by");
   app.use(stats.http.observe("visitor"));
@@ -34,17 +34,18 @@ export function createVisitorApp(services: MapServices, deployed: () => Deployed
     };
   }
   app.get("/api/public/summary", (_req, res) => res.json(summary()));
-  app.get("/api/public/status", (_req, res) => {
+  app.get("/api/public/status", (req, res) => {
+    stats.http.browser(req.get("X-MGIS-Tab"),req.get("X-MGIS-Map-Ms"));
     const { targetUrl, railwayUrl } = store.cfg;
     const data: VisitorSummary = {
       status: {
-        ...summary(), snapshotId: store.snapshotId, generation: store.generation,
+        ...summary(), feed:stats.feed(), snapshotId: store.snapshotId, generation: store.generation,
         revision: store.revision, heatRevision: store.heatRevision,
         playersRevision:store.playersRevision, eventsRevision:store.publicEventsRevision,
         mapId: createHash("sha256").update(JSON.stringify([targetUrl, railwayUrl])).digest("hex")
       },
       map: { markers: !!targetUrl, railway: !!railwayUrl },
-      viewRevision: rules.version(), defaultSensitivity: rules.defaultSensitivity()
+      viewRevision: rules.version(), jumpThreshold: rules.jumpThreshold()
     };
     res.json(data);
   });
@@ -65,6 +66,7 @@ export function createVisitorApp(services: MapServices, deployed: () => Deployed
     const allowed = path==="/api/players" ? ["since","sync","generation"] :
       path==="/api/statistics/replay"?["since","cursor"]:
       ["world", "timeRange", "customStartTime", "customEndTime", "timeZone", "player","cursor","sync"];
+    if(path==="/api/statistics")allowed.push("roster");
     if (Object.keys(req.query).some(key => !allowed.includes(key))) {
       res.status(400).json({ error: "不支持该查询参数" });
       return;
@@ -74,10 +76,10 @@ export function createVisitorApp(services: MapServices, deployed: () => Deployed
   app.get("/api/players/:name", route(async (req, res) => {
     const rule = await rules.read();
     if (!store.find(req.params.name)) return res.sendStatus(404);
-    res.json(stats.read("玩家轨迹",()=>replayPacket(store,req.params.name,req.query,rule,"visitor")));
+    stats.sendJSON(res,stats.read("玩家轨迹",()=>replayPacket(store,req.params.name,req.query,rule,"visitor")));
   }));
-  for(const path of ["/api/statistics","/api/statistics/activity","/api/statistics/replay"])app.get(path,route(async(req,res)=>{
-    readStats(store,stats,"visitor",req,res,await rules.read());
+  for(const path of ["/api/statistics","/api/statistics/activity","/api/statistics/replay","/api/statistics/rail","/api/statistics/teleports"])app.get(path,route(async(req,res)=>{
+    await readStats(store,stats,"visitor",req,res,path==="/api/statistics/rail"?undefined:await rules.read());
   }));
   registerMapRoutes(app, services, "visitor");
   if (frontend) {

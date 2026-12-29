@@ -1,69 +1,132 @@
-import type {TravelRule} from "../travel.ts";
+import {jumpKind,type TravelRule} from "../travel.ts";
 import type { Point } from "../shared.ts";
 import { disconnected, isIdle, distance } from "../shared.ts";
 import type { OnlineSession } from "../types.ts";
+import {observedParts} from "../sessionTime.ts";
+import {possibleMotion,validKph} from "../ride.ts";
+import {sameRide} from "./rideReplay.ts";
+import type {RecordSet} from "./replay.ts";
 
 type Interval = {start:number;end:number;offset:number};
 
-// Keep the cursor in absolute time. Only the slider and the playback clock
-// change scale. Session boundaries also preserve online time without a fix.
-export function playbackAxis(start: number, end: number, sessions: OnlineSession[], trim: boolean) {
-  const spans: Interval[] = [];
-  if (sessions.length) {
-    for (const s of [...sessions].sort((a,b)=>a.startTime-b.startTime)) {
-      const a = Math.max(start,s.startTime);
-      const b = Math.min(end,s.endTime ?? s.startTime + Math.round(s.durationSeconds*1000));
-      if (b < a) continue;
-      const last = spans.at(-1);
-      if (last && last.end >= a) last.end = Math.max(last.end,b);
-      else spans.push({start:a,end:b,offset:0});
+// Skip only time for which every online player has an idle observation.
+// An online session without a location is not evidence that the player is idle.
+function idlePeriods(records:RecordSet[]){
+  const changes=new Map<number,{online:number;idle:number}>();
+  function event(t:number){
+    let e=changes.get(t);
+    if(!e)changes.set(t,e={online:0,idle:0});
+    return e;
+  }
+  for(const {sessions,trajectory} of records){
+    if(!sessions.length && trajectory.length){
+      event(trajectory[0].timestamp).online++;
+      event(trajectory.at(-1)!.endTime).online--;
+    }
+    for(const s of sessions)for(const [a,b] of observedParts(s)){
+      event(a).online++;
+      event(b).online--;
+    }
+    for(const p of trajectory)if(isIdle(p) && !p.ride && p.endTime>p.timestamp){
+      event(p.timestamp).idle++;
+      event(p.endTime).idle--;
     }
   }
-  if (!spans.length) spans.push({start,end,offset:0});
+  let online=0,idle=0,from:number|undefined;
+  const periods:{start:number;end:number}[]=[];
+  for(const [t,e] of [...changes].sort(([a],[b])=>a-b)){
+    online+=e.online;
+    idle+=e.idle;
+    if(idle>0 && idle===online)from??=t;
+    else if(from!==undefined){
+      periods.push({start:from,end:t});
+      from=undefined;
+    }
+  }
+  return periods;
+}
+
+function excludeIdle(base:Interval[],idle:ReturnType<typeof idlePeriods>){
+  const kept:Interval[]=[];
+  let i=0;
+  for(const {start,end} of base){
+    let cursor=start;
+    while(i<idle.length && idle[i].end<=start)i++;
+    for(let j=i;j<idle.length && idle[j].start<end;j++){
+      if(cursor<idle[j].start)kept.push({start:cursor,end:idle[j].start,offset:0});
+      cursor=idle[j].end;
+    }
+    if(cursor<end || start===end)kept.push({start:cursor,end,offset:0});
+  }
+  return kept;
+}
+
+// Keep the cursor in absolute time. Only the slider and the playback clock
+// change scale. Session boundaries also preserve online time without a fix.
+export function playbackAxis(start: number, end: number, sessions: OnlineSession[], trim: boolean,skipIdle?:RecordSet[]) {
+  const observed:Interval[]=[];
+  const gaps=sessions.flatMap(s=>(s.gaps??[]).map(([a,b])=>({a,b,name:s.playerName})));
+  const interrupted=(t:number,name?:string)=>gaps.some(g=>g.a<t && t<g.b && (!name || name===g.name));
+  if (sessions.length) {
+    const parts=sessions.flatMap(s=>Array.from(observedParts(s))).sort((a,b)=>a[0]-b[0]);
+    for (const [left,right] of parts) {
+      const a = Math.max(start,left);
+      const b = Math.min(end,right);
+      if (b < a) continue;
+      const last = observed.at(-1);
+      if (last && last.end >= a) last.end = Math.max(last.end,b);
+      else observed.push({start:a,end:b,offset:0});
+    }
+  }
+  const full=[{start,end,offset:0}];
+  if (!observed.length) observed.push(...full);
+  const base=trim?observed:full;
+  const spans=skipIdle?excludeIdle(base,idlePeriods(skipIdle)):base;
+  const empty=!spans.length;
+  if(empty)spans.push({start:end,end,offset:0});
   let length = 0;
   for (const span of spans) {
     span.offset = length;
     // Let an isolated login with just one observation remain selectable.
     length += Math.max(1,span.end-span.start);
   }
-  function find(value:number, key:"start"|"offset") {
-    let lo=0, hi=spans.length;
+  function find(value:number, key:"start"|"offset",list=spans) {
+    let lo=0, hi=list.length;
     while (lo+1<hi) {
       const i = (lo+hi) >>> 1;
-      if (spans[i][key] <= value) lo=i; else hi=i;
+      if (list[i][key] <= value) lo=i; else hi=i;
     }
     return lo;
   }
   const offset = (t:number) => {
-    if (!trim) return t-start;
     if (t>=end) return length;
     const span = spans[find(t,"start")];
     return span.offset + Math.max(0,Math.min(span.end,t)-span.start);
   };
   const time = (v:number) => {
-    if (!trim) return Math.min(end,start+Math.max(0,v));
     const span = spans[find(v,"offset")];
     return Math.min(span.end,span.start+Math.max(0,v-span.offset));
   };
   function snap(t:number) {
-    if (!trim) return Math.max(start,Math.min(end,t));
     const i = find(t,"start"), span=spans[i];
-    return t>span.end ? spans[i+1]?.start ?? end : Math.max(span.start,t);
+    return t>span.end ? spans[i+1]?.start ?? span.end : Math.max(span.start,t);
   }
   function online(t:number) {
-    const span = spans[find(t,"start")];
+    const span = observed[find(t,"start",observed)];
     return t>=span.start && t<=span.end;
   }
-  return {spans,length:trim ? length : Math.max(1,end-start),offset,time,snap,online};
+  return {spans,length,empty,offset,time,snap,online,interrupted};
 }
 
 export function teleport(a: Point, b: Point, speed:TravelRule) {
-  return !b.isBreak && a.sessionStart===b.sessionStart && a.world===b.world && !!disconnected(a,b,speed);
+  return !!jumpKind(a,b,distance(a,b),speed);
 }
 
 export function metersPerSecond(a: Point,b: Point) {
+  if(sameRide(a,b) && validKph(b.ride?.kph))return b.ride.kph/3.6;
   const dt = b.timestamp-a.endTime;
-  return dt>0 ? distance(a,b)*1000/dt : 0;
+  const meters=distance(a,b);
+  return dt>0 && (!(a.ride || b.ride) || possibleMotion(meters,dt)) ? meters*1000/dt : 0;
 }
 
 // Monotone cubic Hermite interpolation per horizontal axis. Harmonic means
@@ -74,6 +137,7 @@ function tangent(a:number,b:number) {
 export function pathPoint(rows: Point[], i: number, t: number, speed:TravelRule, smooth: boolean) {
   const a=rows[i], b=rows[i+1] ?? a;
   if (!t || a===b) return {x:a.x,z:a.z};
+  if(sameRide(a,b))return {x:a.x+t*(b.x-a.x),z:a.z+t*(b.z-a.z)};
   const prev = smooth && rows[i-1] && !disconnected(rows[i-1],a,speed) ? rows[i-1] : undefined;
   const next = smooth && rows[i+2] && !disconnected(b,rows[i+2],speed) ? rows[i+2] : undefined;
   function axis(k:"x"|"z") {
@@ -113,6 +177,7 @@ export function frame(rows: Point[], t: number, speed:TravelRule, smooth=false) 
     y: +(p.y+((next?.y ?? p.y)-p.y)*a).toFixed(2),
     z: +xy.z.toFixed(2),
     fraction:a,
+    ride:t===p.timestamp || next && sameRide(p,next)?p.ride:undefined,
     teleport:gap && teleport(p,next,speed),
     idle,
     gap
@@ -121,6 +186,7 @@ export function frame(rows: Point[], t: number, speed:TravelRule, smooth=false) 
 
 export function speedAt(rows:Point[],cursor:ReturnType<typeof frame>,speed:TravelRule) {
   if(!cursor || cursor.gap || cursor.idle)return 0;
+  if(validKph(cursor.ride?.kph))return cursor.ride.kph/3.6;
   const {p,i,fraction}=cursor;
   if(fraction && rows[i+1])return metersPerSecond(p,rows[i+1]);
   if(p.timestamp===p.endTime && i>0 && !disconnected(rows[i-1],p,speed))return metersPerSecond(rows[i-1],p);
@@ -128,7 +194,7 @@ export function speedAt(rows:Point[],cursor:ReturnType<typeof frame>,speed:Trave
 }
 
 export function metrics(rows: Point[], speed:TravelRule) {
-  let dist = 0,
+  let dist = 0, railDistance = 0,
     min = Infinity,
     max = -Infinity,
     ms = 0, fastest = 0;
@@ -139,13 +205,15 @@ export function metrics(rows: Point[], speed:TravelRule) {
     max = Math.max(max, p.y);
     ms += p.endTime - p.timestamp;
     if (prev && !disconnected(prev, p, speed)) {
-      dist += distance(prev, p);
+      const meters=distance(prev,p);
+      dist+=meters;
+      if(sameRide(prev,p))railDistance+=meters;
       fastest = Math.max(fastest,metersPerSecond(prev,p));
       ms += Math.max(0, p.timestamp - prev.endTime);
     }
   }
   return {
-    dist,
+    dist,railDistance,railShare:dist?100*railDistance/dist:null,
     min,
     max,
     ms,

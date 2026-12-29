@@ -14,6 +14,11 @@ import {segments,playbackLayers} from "../src/map/playback.ts";
 import {colorScale} from "../src/map/trackColors.ts";
 import {statistics,trajectory} from "../server/queries.ts";
 import {jumpEndpoints} from "../server/statistics.ts";
+import {teleportStats} from "../server/travelStats.ts";
+import {networkLayout} from "../src/utils/teleportGraph.ts";
+import {playbackRules} from "../server/web/playback.ts";
+import {Remote} from "../server/remote.ts";
+import type {TrainingRun} from "../src/learning.ts";
 import {endpointPositions} from "../src/utils/jumpEndpoints.ts";
 import {personalActivity,serverActivity} from "../server/activity.ts";
 import {createApp} from "../server/app.ts";
@@ -69,6 +74,139 @@ test("soft evidence also detects a sub-reference jump, with capped correlated cl
   assert.equal(scored(rows,{zones:[{...target,world:"HyperionVoid"}]})[0].zone,0);
   assert.equal(scored([p(0,0),p(1,200)],{zones:[zone]})[0].zone,0);
   assert.equal(scored([p(0,0),p(1,0,164)],{displacement:100})[0].displacement,4);
+});
+
+test("overlapping zones yield to weaker star gates without changing scores, including cached visitor reads",t=>{
+  const s=new Store(":memory:");
+  t.after(()=>s.db.close());
+  const catalog={id:"nearby",worlds:{Paralon:[{x:109,z:-5,name:"西门"},{x:891,z:-5,name:"东门"}]}};
+  const zones=[zone,{...zone,id:"z2",name:"枢纽",minX:890,maxX:910}];
+  const rule={...standard,radius:10,catalog,zones};
+  const rows=[p(0,100),p(1,900),p(2,100)];
+  for(const row of rows)s.poll([{...row,name:"One"}]);
+  const summary=teleportStats(s,0,Number.MAX_SAFE_INTEGER,rule);
+  const admin=trajectory(s,"One",{},rule);
+  const hit=admin.trajectory[1].analysis!;
+  assert.ok(hit.gate>0 && hit.gate<hit.zone);
+  assert.equal(hit.kind,"gate");
+  assert.equal(hit.route,"西门 → 东门");
+  assert.equal(admin.trajectory[2].analysis?.route,"东门 → 西门");
+  assert.equal(scored(rows,{...rule,back:12})[1].kind,"gate");
+  const shared=trajectory(s,"One",{},rule,"visitor");
+  assert.deepEqual(shared.trajectory[1].jump,{kind:"gate",score:hit.score,route:hit.route});
+  assert.deepEqual(events({...shared,name:"One"},rule).filter(e=>e.kind==="jump").map(e=>e.route),["西门 → 东门","东门 → 西门"]);
+  assert.deepEqual(teleportStats(s,0,Number.MAX_SAFE_INTEGER,rule),summary);
+  assert.deepEqual(summary.network.links,[{a:0,b:1,forward:1,reverse:1}]);
+  assert.deepEqual(summary.recent.map(e=>[e.kind,e.origin,e.destination]),[["gate","东门","西门"],["gate","西门","东门"]]);
+  const onlyZones={...rule,radius:0};
+  const publicZone=trajectory(s,"One",{},onlyZones,"visitor").trajectory[1].jump!;
+  assert.equal(publicZone.kind,"zone");
+  assert.equal(publicZone.route,"车站 → 枢纽");
+  const zoned=teleportStats(s,start+1000,start+1000,onlyZones);
+  assert.equal(zoned.recent[0].origin,"车站");
+  assert.equal(zoned.recent[0].destination,"枢纽");
+  assert.deepEqual(zoned.network.links,[{a:0,b:1,forward:1,reverse:0}]);
+  assert.ok(!JSON.stringify(zoned).includes("minX"));
+  assert.ok(!JSON.stringify(zoned).includes("西门"));
+  assert.equal(scored(rows,{...rule,radius:1000,catalog:{id:"same",worlds:{Paralon:[catalog.worlds.Paralon[0]]}}})[0].kind,"zone");
+});
+
+test("the network combines same-name gates and zones per world without counting a zone as a gate site",t=>{
+  const s=new Store(":memory:");
+  t.after(()=>s.db.close());
+  const locations=[{x:0,z:-5,name:"西门"},{x:1000,z:-5,name:"港口"},{x:4000,z:-5,name:"西门"}];
+  const rule={...standard,radius:5,catalog:{id:"twins",worlds:{Paralon:locations,HyperionVoid:locations}},
+    zones:[{...zone,name:"西门",minX:4990,maxX:5010}]};
+  for(const [i,x] of [0,1000,4000,0,1000,5000,0,1000].entries()){
+    s.poll([{...p(i,x),name:"A",world:i<6?world:"HyperionVoid"}]);
+  }
+  const report=teleportStats(s,0,Number.MAX_SAFE_INTEGER,rule);
+  assert.equal(report.total.count,6);
+  assert.equal(report.recent.length,6);
+  assert.equal(report.network.places.length,4);
+  const graph=networkLayout(report.network,world);
+  assert.equal(graph.trips,5);
+  assert.equal(graph.nodes.length,2);
+  const gate=graph.nodes.find(n=>n.place.kind==="gate" && n.place.name==="西门")!;
+  assert.equal(gate.place.gateCount,2);
+  assert.equal(gate.place.x,2000);
+  assert.equal(gate.arrivals,3);
+  assert.equal(gate.departures,3);
+  const pair=graph.links.find(e=>e.source===gate && e.target!==gate)!;
+  assert.equal(pair.forward,2);
+  assert.equal(pair.reverse,2);
+  assert.equal(pair.meters,2000);
+  assert.equal(graph.links.find(e=>e.source===gate && e.target===gate)?.forward,1);
+  const other=networkLayout(report.network,"HyperionVoid");
+  assert.equal(other.trips,1);
+  assert.equal(other.nodes.length,2);
+  assert.equal(other.links[0].meters,1000);
+  assert.deepEqual(teleportStats(s,0,Number.MAX_SAFE_INTEGER,rule),report);
+  assert.equal(locations[0].x,0);
+});
+
+test("zone-only hits inherit gate names and colours without altering evidence, scores or unrelated zones",t=>{
+  const s=new Store(":memory:");
+  t.after(()=>s.db.close());
+  const catalog={id:"aliases",worlds:{Paralon:[{x:0,z:-5,name:"西门"},{x:1200,z:-5,name:"码头"}],
+    HyperionVoid:[{x:1800,z:-5,name:"东门"}]}};
+  const zones=[{...zone,name:"西门"},{...zone,id:"b",name:"码头",minX:1000,maxX:1010},
+    {...zone,id:"c",name:"东门",minX:1800,maxX:1810}];
+  const rule={...standard,zones,radius:5,catalog};
+  const rows=[100,1000,100,1800,2600].map((x,i)=>p(i,x));
+  for(const row of rows)s.poll([{...row,name:"One"}]);
+  const raw=scored(rows,{...rule,catalog:undefined});
+  const scores=scored(rows,rule);
+  assert.deepEqual(scores.map(d=>d.score),raw.map(d=>d.score));
+  assert.deepEqual(scores.map(d=>d.gate),[0,0,0,0]);
+  assert.deepEqual(scores.map(d=>d.kind),["gate","gate","gate","zone"]);
+  const report=teleportStats(s,0,Number.MAX_SAFE_INTEGER,rule);
+  assert.deepEqual(report.groups.map(g=>[g.kind,g.count]),[["gate",3],["zone",1]]);
+  assert.deepEqual(report.network.places.map(v=>[v.name,v.kind,v.x]),[["西门","gate",0],["码头","gate",1200],["东门","zone",1805]]);
+  assert.deepEqual(report.network.links,[{a:0,b:1,forward:1,reverse:1},{a:0,b:2,forward:1,reverse:0}]);
+  assert.deepEqual(report.recent.map(e=>e.origin+" → "+e.destination),["东门 → X 2600 · Z -5","西门 → 东门","码头 → 西门","西门 → 码头"]);
+  for(const audience of ["visitor","admin"] as const){
+    const points=trajectory(s,"One",{},rule,audience).trajectory;
+    const first=points[1].jump??points[1].analysis;
+    assert.equal(first?.kind,"gate");
+    assert.equal(first?.route,"西门 → 码头");
+    const colors=segments(points,world,rule,"",0,points.length,false,true)
+      .map(f=>(f.getStyle() as Style).getStroke()!.getColor());
+    assert.ok(colors.some(c=>String(c).startsWith(jumpColors.gate)));
+    assert.equal(jumpIndex(points,"One",rule)({x:550,z:-5},2,0,start+1000)[0].kind,"gate");
+  }
+  assert.deepEqual(teleportStats(s,0,Number.MAX_SAFE_INTEGER,rule),report);
+  assert.deepEqual(teleportStats(s,0,Number.MAX_SAFE_INTEGER,{...rule,radius:0}),report);
+  const renamed=zones.map(z=>({...z,name:"新"+z.name}));
+  assert.deepEqual(teleportStats(s,0,Number.MAX_SAFE_INTEGER,{...rule,zones:renamed}).groups.map(g=>g.kind),["zone"]);
+  assert.deepEqual(teleportStats(s,0,Number.MAX_SAFE_INTEGER,{...rule,catalog:undefined}).groups.map(g=>g.kind),["zone"]);
+});
+
+test("visitor models resolve gate aliases from the shared catalogue even with a zero radius",async t=>{
+  const s=new Store(":memory:"),remote=new Remote();
+  t.after(()=>{s.db.close();remote.close()});
+  const requests=t.mock.method(remote,"json",async (url:string)=>({sets:{stargates:{markers:
+    url.includes("Paralon")?{a:{label:"车站",x:42,z:-5}}:{}}}}));
+  s.configure({...s.cfg,targetUrl:"http://localhost/",teleportZones:[zone]});
+  for(const row of [p(0,100),p(1,900)])s.poll([{...row,name:"One"}]);
+  const report={count:0,tp:0,tn:0,fp:0,fn:0,accuracy:0,precision:0,recall:0,f1:0,ap:null,distanceError:0,objective:0,errors:[]};
+  const result={threshold:60,validation:report,test:report};
+  const run:TrainingRun={id:"zone-profile",date:start,count:0,train:0,groups:0,missing:0,winner:"tree",
+    profile:{speed:60,threshold:60,radius:0,zones:true,back:0,displacement:null},
+    results:{tree:result,tuned:result,manual:result},importance:[],trees:[8],
+    tuning:{speed:1,displacement:1,spike:1,turn:1,gate:1,zone:1,back:1,continuous:1,
+      velocity:60,distance:null,radius:0,halfLife:1800}};
+  for(const mode of ["tree","tuned"] as const){
+    const active={mode,run};
+    const reader=playbackRules(s,()=>active,remote);
+    const rule=await reader.read();
+    assert.equal(rule.radius,0);
+    const score=trajectory(s,"One",{},{...rule,catalog:undefined}).trajectory[1].analysis!.score;
+    const record=trajectory(s,"One",{},rule,"visitor").trajectory[1];
+    assert.deepEqual(record.jump,{score,kind:"gate",route:"车站 → X 900 · Z -5"});
+    assert.equal(teleportStats(s,0,Number.MAX_SAFE_INTEGER,await reader.read()).groups[0].kind,"gate");
+  }
+  assert.equal(requests.mock.callCount(),4);
 });
 
 test("/back compares multiple candidates with recency, 3D distance and independent history",()=>{
@@ -134,7 +272,7 @@ test("dashes have evidence colours and opacity bands, hit-testing respects trail
   }
 });
 
-test("public replay preserves categories and colours across cache hits, with independent viewer cutoffs",t=>{
+test("public replay preserves categories and colours across cache hits, with only accepted public events",t=>{
   const s=new Store(":memory:");
   t.after(()=>s.db.close());
   const rule={...standard,threshold:45,radius:1,catalog:gates,displacement:300,zones:[{...zone,minX:700,maxX:710}],back:1};
@@ -144,16 +282,27 @@ test("public replay preserves categories and colours across cache hits, with ind
   assert.deepEqual(rows.slice(1).map(p=>p.jump?.kind),["gate","zone","zone","back"]);
   assert.deepEqual(trajectory(s,"One",{},rule,"visitor"),fresh);
   const admin=trajectory(s,"One",{},rule);
-  assert.deepEqual(rows.map(p=>p.jump),admin.trajectory.map(({analysis:d})=>d && {kind:d.kind,score:d.score}));
+  assert.deepEqual(rows.map(p=>p.jump),admin.trajectory.map(({analysis:d})=>d && {kind:d.kind,score:d.score,...(d.route?{route:d.route}:{})}));
+  assert.equal(rows[2].jump?.route,"X 100 · Z -5 → 车站");
+  assert.equal(rows[3].jump?.route,"车站 → X 800 · Z -5");
   assert.ok(rows.every(p=>!p.analysis));
   const colors=(points:Point[])=>segments(points,world,rule,"",0,points.length,false,true)
     .map(f=>(f.getStyle() as Style).getStroke()!.getColor());
   assert.deepEqual(colors(rows),colors(admin.trajectory));
   const conservative={...rule,threshold:80},sensitive={...rule,threshold:30};
   const positions={x:50,z:-5};
-  assert.equal(jumpIndex(rows,"One",conservative)(positions,1,0,Infinity).length,0);
+  assert.equal(jumpIndex(rows,"One",conservative)(positions,1,0,Infinity).length,1);
   assert.equal(jumpIndex(rows,"One",sensitive)(positions,1,0,Infinity)[0].kind,"gate");
-  assert.ok(metrics(rows,conservative).dist>metrics(rows,sensitive).dist);
+  assert.equal(metrics(rows,conservative).dist,metrics(rows,sensitive).dist);
+  const strict=trajectory(s,"One",{},conservative,"visitor").trajectory;
+  assert.equal(strict[1].jump,undefined);
+  assert.equal(jumpIndex(strict,"One",sensitive)(positions,1,0,Infinity).length,0);
+  assert.ok(metrics(admin.trajectory,conservative).dist>metrics(admin.trajectory,sensitive).dist);
+  const report=teleportStats(s,0,Number.MAX_SAFE_INTEGER,rule);
+  assert.equal(report.total.count,4);
+  assert.equal(report.total.meters,900);
+  assert.deepEqual(report.groups.map(g=>[g.kind,g.count]),[["gate",1],["zone",2],["back",1]]);
+  assert.ok(teleportStats(s,0,Number.MAX_SAFE_INTEGER,conservative).total.count<4);
   assert.deepEqual(trajectory(s,"One",{},rule,"visitor"),fresh);
   assert.deepEqual(trajectory(s,"One",{timeRange:"custom",customStartTime:String(start+1000),
     customEndTime:String(start+3000)},rule,"visitor").trajectory.map(p=>p.jump),[undefined,rows[2].jump,rows[3].jump]);
@@ -175,6 +324,13 @@ test("zone heat shows only accepted endpoints across both worlds, including repe
   for(const row of [p(8,100),p(9,3400)])s.poll([{name:"Blocked",...row}]);
   s.cfg.blacklist=["blocked"];
   const before=s.db.prepare("SELECT total_changes() n").get()!.n;
+  const summary=teleportStats(s,0,Number.MAX_SAFE_INTEGER,standard);
+  assert.equal(summary.total.count,3);
+  assert.deepEqual(summary.network,{places:[],links:[]});
+  assert.deepEqual(summary.players.map(p=>p.label),["One"]);
+  assert.deepEqual(summary.recent.map(p=>p.world),[voidWorld,world,world]);
+  assert.equal(teleportStats(s,start+2000,start+2000,standard).total.meters,4995);
+  assert.deepEqual(teleportStats(s,0,Number.MAX_SAFE_INTEGER,standard),summary);
   const groups=await read();
   assert.deepEqual(await read(),groups);
   const local=groups.filter(g=>g.world===world);
@@ -186,6 +342,20 @@ test("zone heat shows only accepted endpoints across both worlds, including repe
   assert.deepEqual(await read({...standard,speed:30000}),[]);
   assert.equal(s.db.prepare("SELECT total_changes() n").get()!.n,before);
   await assert.rejects(jumpEndpoints(s,standard,AbortSignal.abort()),{name:"AbortError"});
+});
+
+test("recent teleports are bounded and sorted by arrival while totals include the entire interval",t=>{
+  const s=new Store(":memory:");
+  t.after(()=>s.db.close());
+  for(let i=0;i<41;i++)s.poll(["One","Two"].map(name=>({...p(i,100+8000*(i%2)),name})));
+  const report=teleportStats(s,0,Number.MAX_SAFE_INTEGER,{...standard,threshold:30,
+    zones:[zone],radius:5,catalog:{id:"east",worlds:{Paralon:[{x:8100,z:-5,name:"东门"}]}}});
+  assert.ok(report.total.count>30);
+  assert.equal(report.recent.length,30);
+  assert.deepEqual(report.network.places.map(p=>p.kind),["zone","gate"]);
+  assert.deepEqual(report.network.links,[{a:0,b:1,forward:40,reverse:40}]);
+  assert.ok(report.recent.every((e,i)=>!i || report.recent[i-1].end>=e.end));
+  assert.equal(report.players.reduce((n,p)=>n+p.count,0),report.total.count);
 });
 
 test("zones persist in every JSON scope, survive reload and older files, and affect only analysis",async t=>{
@@ -203,7 +373,21 @@ test("zones persist in every JSON scope, survive reload and older files, and aff
   for(const w of ["Paralon","HyperionVoid"]){
     assert.ok((await post("teleport-zones",{action:"add",zone:{...zone,world:w}})).ok);
   }
+  const before=app.store.cfg.teleportZones;
+  const rename={action:"rename",id:before[0].id,previousName:before[0].name,name:"  西站  "};
+  const report=async()=>await (await fetch(api+"statistics/teleports?teleportSpeed=60&threshold=36&zones=1")).json();
+  assert.ok((await report()).recent.some((e:{destination:string})=>e.destination==="车站"));
+  const version=app.store.settingsRevision;
+  for(const change of [{name:"  "},{name:"A\nB"},{id:"absent"},{previousName:"已修改"}]){
+    assert.equal((await post("teleport-zones",{...rename,...change})).status,400);
+  }
+  assert.equal(app.store.settingsRevision,version);
+  assert.ok((await post("teleport-zones",{...rename,minX:1,world:"HyperionVoid"})).ok);
   const zones=app.store.cfg.teleportZones;
+  assert.deepEqual(zones,[{...before[0],name:"西站"},before[1]]);
+  assert.equal(app.store.settingsRevision,version+1);
+  assert.ok((await report()).recent.some((e:{destination:string})=>e.destination==="西站"));
+  assert.equal((await post("teleport-zones",rename)).status,400);
   assert.equal(zones.length,2);
   assert.equal((await post("teleport-zones",{action:"add",zone:{...zone,maxX:99}})).status,400);
   const stats=async (q:string)=>(await (await fetch(api+"statistics?teleportSpeed=60&threshold=36&"+q)).json()).players[0];
