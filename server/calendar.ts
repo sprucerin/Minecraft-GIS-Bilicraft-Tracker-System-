@@ -53,5 +53,5 @@ export function calendar(zone: string, from: number, to: number) {
       a = end;
     }
   }
-  return {days, index, split, hour: (t: number) => Number(hour.format(t))};
+  return {days, starts, index, split, hour: (t: number) => Number(hour.format(t))};
 }

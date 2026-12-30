@@ -52,7 +52,7 @@ export function serverActivity(s: StatisticsReader, from: number, to: number, zo
   const players = s.all().filter(p => !blocked.has(p.name.toLowerCase()) && p.firstSeen <= to && p.lastSeen >= from);
   const window = windowFor(players,from,to);
   if(to!==Number.MAX_SAFE_INTEGER)to=window.to;
-  if(from>to)return {...window,days:[],timeline:[],presence:[],unallocatedMs:0};
+  if(from>to)return {...window,days:[],midnights:[],timeline:[],presence:[],unallocatedMs:0};
   const c = calendar(zone,window.from,window.to);
   const counts=presenceSeries(s,window.from,window.to);
   for (const p of players) {
@@ -72,5 +72,6 @@ export function serverActivity(s: StatisticsReader, from: number, to: number, zo
   // Report the difference without fabricating a time of day or login.
   const unallocatedMs = to === Number.MAX_SAFE_INTEGER
     ? Math.max(0,players.reduce((total,p)=>total+p.onlineMs,0)-c.days.reduce((total,d)=>total+d.onlineMs,0)) : 0;
-  return {...window,days:c.days,...counts.finish(),unallocatedMs};
+  // The first day starts at the filter boundary, all others at local midnight.
+  return {...window,days:c.days,midnights:c.starts.slice(1),...counts.finish(),unallocatedMs};
 }

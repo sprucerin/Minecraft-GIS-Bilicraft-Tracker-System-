@@ -204,7 +204,7 @@ export function PlayerStatsView({
       {sections.map(([key,label,Icon])=><button key={key} aria-pressed={section===key} onClick={()=>switchTo(key)}><Icon/>{label}</button>)}
     </div>
     <div className="panel statsRange">
-      <TimePicker headingIcon value={range} change={change} zone={app.timeZone} />
+      <TimePicker headingIcon value={range} change={change} zone={app.timeZone} players={app.players} shown={data}/>
       {data && <div className="periodReadout">
         <time>{date(data.from)}</time> 至 <time>{date(data.to)}</time>
         <Help label="统计时间范围">在线状态以当前为准。跨时段游戏会话的移动里程和挂机时长按保留的轨迹统计。</Help>

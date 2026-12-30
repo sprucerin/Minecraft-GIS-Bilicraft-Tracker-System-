@@ -118,6 +118,8 @@ try {
   await checkPixels();
   console.log("Overview",{ms:last-start,requests,direct,cache:await metric()});
   const sidebar=page.locator("aside:visible");
+  assert.equal(await sidebar.locator(".sideContent > details[open]").count(),0);
+  for(const name of ["世界与时间","地图图层","在线玩家"])await sidebar.locator(".sideContent > details > summary").filter({hasText:name}).click();
   const checkboxes=sidebar.getByRole("checkbox");
   const readLayerToggles=()=>checkboxes.evaluateAll(list=>list.map(el=>[el.labels[0].innerText,el.checked]));
   const initial=await readLayerToggles();
@@ -332,9 +334,9 @@ try {
   const sections=await headers.evaluateAll(items=>items.map(h=>h.firstChild.nextSibling.textContent.trim()));
   assert.deepEqual(sections,["世界与时间","回放玩家","地图图层","轨迹显示"]);
   for(const header of await headers.all()){
-    await header.click();
     assert.equal(await header.evaluate(el=>el.parentElement.open),false);
     await header.click();
+    assert.equal(await header.evaluate(el=>el.parentElement.open),true);
   }
   const picker=sidebar.locator(".playerPicker");
   assert.equal(await picker.locator("select").count(),1);

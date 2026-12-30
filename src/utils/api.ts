@@ -1,4 +1,4 @@
-import type { TimeRange } from "../shared";
+import { timeWindow, type TimeRange } from "../shared.ts";
 import { displayZone, local, localTimes, systemZone } from "./timeZone.ts";
 export { clock, date, instant, local, localTimes, viewerZone } from "./timeZone.ts";
 
@@ -61,11 +61,31 @@ export function atInstant(r: Range, which: "start" | "end", time: number, zone=d
   return {...rangeInZone(r,zone),[which]:value,[which+"Later"]:later};
 }
 
-// Capture both endpoints at once when entering the custom picker, even if the
-// page has been open for hours. Explicit selections keep their own endpoints.
 export function customRange(from=Date.now(),to=from,zone=displayZone()):Range {
   const start=clockFields(from,zone),end=from===to?start:clockFields(to,zone);
   return {kind:"custom",zone,start:start.value,startLater:start.later,end:end.value,endLater:end.later};
+}
+
+export type Period={from:number;to:number};
+// Freeze the window actually on screen. "All" has unbounded query sentinels,
+// so use the extent of the available history instead of dates in 1970/275760.
+export function fixedPeriod(r:Range,players:readonly {firstSeen:number;lastSeen:number}[],shown?:Period,now=Date.now()):Period{
+  if(r.kind==="custom")return {from:rangeTime(r,"start"),to:rangeTime(r,"end")};
+  if(r.kind==="all"){
+    if(!players.length){
+      const from=rangeTime(r,"start"),to=rangeTime(r,"end");
+      return Number.isFinite(from) && Number.isFinite(to) && from<=to?{from,to}:{from:now-86400000,to:now};
+    }
+    let from=Infinity,to=-Infinity;
+    for(const p of players){
+      from=Math.min(from,p.firstSeen);
+      to=Math.max(to,p.lastSeen);
+    }
+    return {from,to};
+  }
+  if(shown)return shown;
+  const [from,to]=timeWindow(r.kind,undefined,undefined,now);
+  return {from,to};
 }
 
 export function initialRange(kind: "24h" | "7d" = "24h"): Range {

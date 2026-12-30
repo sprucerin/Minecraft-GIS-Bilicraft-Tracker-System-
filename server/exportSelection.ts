@@ -7,6 +7,7 @@ import {label,settings,time} from "./validation.ts";
 import {normalizedLimits} from "../src/positionAlerts.ts";
 import {railAnchor} from "../src/utils/rideReplay.ts";
 import {sessionEnd} from "../src/sessionTime.ts";
+import {sessionRows} from "./sessionEntries.ts";
 
 export function displayZone(value:unknown){
   if(value===undefined || value==="")return value;
@@ -95,7 +96,7 @@ export function exportData(db:DatabaseSync,filter:Selection){
     }
   }
   function* sessions(){
-    const query=db.prepare("SELECT sessions.*,e.meters entryMeters,e.arrival entryAt FROM sessions LEFT JOIN session_entries e ON e.sessionId=sessions.id WHERE playerName=? ORDER BY startTime");
+    const query=db.prepare(sessionRows(reader)+" WHERE playerName=? ORDER BY startTime");
     const missing=db.prepare("SELECT since,until FROM session_gaps WHERE sessionId=? ORDER BY since");
     for(const name of selected){
       if(full)for(const row of query.iterate(name)){

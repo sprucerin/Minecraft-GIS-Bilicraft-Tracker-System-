@@ -1,5 +1,6 @@
 import {setImmediate} from "node:timers/promises";
 import {fields, asPoint, type Store} from "./store.ts";
+import {sessionRows} from "./sessionEntries.ts";
 import {disconnected, distance, isIdle} from "../src/shared.ts";
 import {number,object} from "./validation.ts";
 import {alertPageSize as pageSize,normalizedLimits,validLimits,worlds,type AlertPage,type PositionAlert,type Limits} from "../src/positionAlerts.ts";
@@ -97,9 +98,10 @@ export function deleteAlert(store:Store,input:unknown) {
     const prev=left && asPoint(left), next=right && asPoint(right);
     const speed=store.cfg.teleportSpeedThreshold;
     // Replace the two local legs only. Earlier points might have been trimmed.
-    const entry=store.sql("SELECT * FROM session_entries WHERE sessionId=? AND arrival=?").get(name+"-"+p.sessionStart,p.timestamp);
-    if(entry)store.sql("DELETE FROM session_entries WHERE sessionId=?").run(entry.sessionId);
-    const removed=Number(entry?.meters??0)+(prev && !disconnected(prev,p,speed)?distance(prev,p):0)
+    const entry=store.sql(sessionRows(store)+" WHERE sessions.id=?").get(name+"-"+p.sessionStart);
+    const credit=entry?.entryAt===p.timestamp?Number(entry.entryMeters):0;
+    if(entry?.entryAt===p.timestamp)store.sql("DELETE FROM session_entries WHERE sessionId=?").run(entry.id);
+    const removed=credit+(prev && !disconnected(prev,p,speed)?distance(prev,p):0)
       +(next && !disconnected(p,next,speed)?distance(p,next):0);
     if(store.sql("DELETE FROM points WHERE id=? AND name=?").run(id,name).changes!==1)throw Error("记录已更改");
     let joined=0;

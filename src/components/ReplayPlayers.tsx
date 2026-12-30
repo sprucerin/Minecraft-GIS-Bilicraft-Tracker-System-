@@ -22,7 +22,7 @@ export function ReplayPlayers({players,roster,toggle,recolor}:Props){
   },[players,search]);
   const multi=roster.length>1;
   const full=roster.length>=playerColors.length;
-  return <details className="group playerPicker" open>
+  return <details className="group playerPicker">
     <summary><Users/>回放玩家<small>{roster.length} / {playerColors.length}</small></summary>
     <input aria-label="搜索玩家 ID" type="search" placeholder="搜索玩家" value={search} onChange={e=>find(e.target.value)}/>
     <select aria-label="选择玩家" value="" onChange={e=>{toggle(e.target.value);find("")}}>

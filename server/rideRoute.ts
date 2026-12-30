@@ -27,7 +27,7 @@ export function trainName(value:unknown){
 }
 
 export function serviceInfo(graph:ReturnType<typeof railGraph>,lines:Map<string,string>,train:Train){
-  if(!train.express)return {lineName:lines.get(train.lineId??"")??trainName(train.lineName)};
+  if(!train.express)return {lineId:trainName(train.lineId),lineName:lines.get(train.lineId??"")??trainName(train.lineName)};
   const stations=graph.get(train.world)?.stations;
   let origin:string|undefined,destination:string|undefined;
   if(stations)for(const id of train.routeNodeIds??[]){

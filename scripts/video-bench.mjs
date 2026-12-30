@@ -60,6 +60,7 @@ try{
   const button=name=>page.getByRole("button",{name,exact:true});
   await button("轨迹回放").click();
   const aside=page.locator("aside:visible");
+  for(const header of await aside.locator(".sideContent > details > summary").all())await header.click();
   await aside.getByRole("checkbox",{name:"铁路与站名"}).check();
   await button("纯色").click();
   await aside.getByLabel("轨迹颜色代码").fill("#ff9955");

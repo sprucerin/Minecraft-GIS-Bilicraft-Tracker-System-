@@ -3,6 +3,7 @@ import type {JumpKind} from "./travel.ts";
 export type ReportKind="rail"|"teleports";
 export type TravelTotals={count:number;meters:number;ms:number};
 export type TravelGroup=TravelTotals & {label:string;kind?:JumpKind};
+export type RailLineTotals=TravelGroup & {lineId?:string;express?:boolean};
 export type TravelEvent={
   player:string;world:string;start:number;end:number;meters:number;
   label:string;kind?:JumpKind;
@@ -19,6 +20,7 @@ export type TeleportLink={a:number;b:number;forward:number;reverse:number;meanMe
 export type TeleportNetwork={places:TeleportPlace[];links:TeleportLink[]};
 export type TravelStats={
   network?:TeleportNetwork;
+  lines?:RailLineTotals[];
   total:TravelTotals;
   players:TravelGroup[];
   groups:TravelGroup[];

@@ -5,6 +5,8 @@ import { calendar } from "../server/calendar.ts";
 import { personalActivity, serverActivity } from "../server/activity.ts";
 import {civilDate, dayBounds} from "../src/utils/timeZone.ts";
 import {weekly} from "../src/utils/weekly.ts";
+import {presenceAxis} from "../src/utils/presenceAxis.ts";
+import {fixedPeriod} from "../src/utils/api.ts";
 import { customRange,rangeTime,rangeInZone, atInstant, initialRange, instant, localTimes, query, viewerZone } from "../src/utils/api.ts";
 import { playerColumns, sortPlayers } from "../src/utils/playerUtils.ts";
 import type { PlayerSortOption } from "../src/types.ts";
@@ -13,6 +15,7 @@ test("local calendar follows DST, fractional offsets and viewer zone, independen
   for (const [at,hours] of [["2026-03-28T23:00Z",23],["2026-10-24T22:00Z",25]] as const) {
     const t = Date.parse(at), end = t+26*3600000;
     const c = calendar("Europe/Berlin",t,end);
+    assert.equal(c.starts[1],t+hours*3600000);
     c.split(t,end,(day,ms)=>day.onlineMs+=ms);
     assert.deepEqual(c.days.map(d=>d.onlineMs/3600000),[hours,26-hours]);
   }
@@ -21,6 +24,36 @@ test("local calendar follows DST, fractional offsets and viewer zone, independen
   assert.deepEqual(kathmandu.days.map(d=>d.day),["2026-06-01","2026-06-02"]);
   assert.equal(kathmandu.hour(boundary),0);
   assert.throws(()=>calendar("invalid/zone",0,1000));
+});
+
+test("presence ticks align to the viewer's clock and date at different scales",()=>{
+  const zone="Asia/Kathmandu",midnight=Date.parse("2026-06-01T18:15Z");
+  const start=midnight-321234;
+  const hour=presenceAxis(start,start+3600000,[midnight],zone,420);
+  assert.equal(hour[0].time,midnight);
+  assert.deepEqual(hour.map(t=>t.text),["00:00","00:10","00:20","00:30","00:40","00:50"]);
+  const end=start+30*86400000;
+  const {starts}=calendar(zone,start,end);
+  const days=presenceAxis(start,end,starts.slice(1),zone,680);
+  assert.ok(days.length<=11 && days.length>4);
+  assert.ok(days.every(t=>starts.includes(t.time) && /^\d\d-\d\d$/.test(t.text)));
+  const berlin="Europe/Berlin",t=Date.parse("2026-03-29T00:00:00Z");
+  assert.deepEqual(presenceAxis(t,t+3*3600000,[],berlin,210).map(t=>t.text),["01:00","03:00","04:00","05:00"]);
+  assert.equal(presenceAxis(t,t,[],berlin,210).length,1);
+});
+
+test("custom picker keeps displayed query endpoints across clock changes and lifetime windows",()=>{
+  const to=Date.parse("2026-10-25T01:15:13.522Z");
+  const period={from:to-3600000,to};
+  const rolling={...initialRange(),kind:"1h" as const};
+  assert.deepEqual(fixedPeriod(rolling,[],period,to+11000),period);
+  assert.deepEqual(fixedPeriod(rolling,[],undefined,to),period);
+  const repeated=customRange(period.from,to,"Europe/Berlin");
+  assert.equal(repeated.start,repeated.end);
+  assert.deepEqual(fixedPeriod(repeated,[]),period);
+  assert.deepEqual(fixedPeriod({...rolling,kind:"all"},[
+    {firstSeen:period.from,lastSeen:to-1},{firstSeen:to-500,lastSeen:to}
+  ],{from:0,to:Number.MAX_SAFE_INTEGER}),period);
 });
 
 test("repeated clock times keep both instants and spring-forward input cannot silently shift", () => {

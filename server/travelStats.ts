@@ -1,6 +1,6 @@
 import {distance,type Point} from "../src/shared.ts";
 import {defaultAnalysisSpeed,defaultThreshold,jumpTitles,type TravelRule} from "../src/travel.ts";
-import {networkPlaceKey,type TeleportLink,type TeleportPlace,type TravelEvent,type TravelGroup,type TravelStats,type TravelTotals} from "../src/travelStats.ts";
+import {networkPlaceKey,type RailLineTotals,type TeleportLink,type TeleportPlace,type TravelEvent,type TravelGroup,type TravelStats,type TravelTotals} from "../src/travelStats.ts";
 import {coordinates,endpointLabel,placeAt} from "./teleportPlaces.ts";
 import {railAnchor,rideLabel,rideReplay,sameRide} from "../src/utils/rideReplay.ts";
 import {sessionsIn,type StatisticsReader} from "./statistics.ts";
@@ -79,6 +79,7 @@ function* passengerPaths(s:StatisticsReader,from:number,to:number,include:(name:
 
 export function railStats(s:StatisticsReader,from:number,to:number){
   const result=report(s);
+  const lines=new Map<string,RailLineTotals>();
   for(const path of passengerPaths(s,from,to,result.include)){
     const player=path.name;
     const {record,trips}=rideReplay(path);
@@ -91,14 +92,21 @@ export function railStats(s:StatisticsReader,from:number,to:number){
         const p=points[i],prev=points[i-1];
         if(prev && prev.timestamp>=start.time && sameRide(prev,p))meters+=distance(prev,p);
       }
-      const service=last.lineName || last.express?last:start;
+      const service=last.lineName || last.lineId || last.express?last:start;
       const label=service.express?(service.origin && service.destination?"快速车 · ":"")+rideLabel(service):
         service.lineName??"普通车 · 线路未知";
+      const lineId=service.lineId??start.lineId;
+      const key=JSON.stringify([!!service.express,lineId,label]);
+      let row=lines.get(key);
+      if(!row)lines.set(key,row={label,lineId,express:service.express,...empty()});
+      row.count++;
+      row.ms+=last.time-start.time;
+      row.meters+=meters;
       result.add({player,world,start:start.time,end:last.time,meters,label,
         origin:start.station??coordinates(start.x,start.z),destination:last.station??coordinates(last.x,last.z)});
     }
   }
-  return result.finish();
+  return {...result.finish(),lines:[...lines.values()]};
 }
 
 // Keep the two directions separately even though each pair has one spring.

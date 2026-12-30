@@ -139,6 +139,65 @@ test("delete and case-insensitive block invalidate public events while preservin
   }
 });
 
+test("legacy two-column session entries work for admin, visitor, statistics worker and backups without changing the source",async ctx=>{
+  const {store:s,serve,archive}=fixture(ctx);
+  s.db.exec("ALTER TABLE session_entries DROP COLUMN arrival");
+  s.poll([point(0)]);
+  s.poll([point(10000,120)]);
+  s.poll([]);
+  const before=s.sql("SELECT total_changes() n").get();
+  const columns=()=>s.sql("PRAGMA table_info(session_entries)").all().map(row=>row.name);
+  const admin=await serve(),visitor=await serve(true);
+  for(const [request,size] of [[admin,2],[visitor,25000]] as const){
+    // Both the main connection and the independent read-only worker must work.
+    s.pointCount=size;
+    for(const path of ["players/A?sync=1","statistics/replay","statistics","statistics/activity?timeZone=Europe%2FBerlin","statistics/teleports"]){
+      const response=await request(path);
+      const data=await response.json();
+      assert.equal(response.status,200,path+" "+data.error);
+      if(path.startsWith("players/"))assert.equal(data.sessions[0].distance,20);
+      if(path==="statistics")assert.equal(data.players[0].totalDistanceTraveled,20);
+      if(path==="statistics/replay")assert.deepEqual(data.distances,[["A",20]]);
+    }
+  }
+  s.pointCount=2;
+  assert.equal((await archive()).sessions[0].distance,20);
+  const clipped=await archive(query(2000,10000));
+  assert.equal(clipped.sessions[0].entryAt,t+10000);
+  assert.equal(clipped.sessions[0].entryMeters,20);
+  assert.deepEqual(columns(),["sessionId","meters"]);
+  assert.deepEqual(s.sql("SELECT total_changes() n").get(),before);
+  // Schema changes for a new timestamped import must roll back with it.
+  assert.throws(()=>restore(s,clipped,()=>{throw Error("cancel")}),/cancel/);
+  assert.deepEqual(columns(),["sessionId","meters"]);
+  assert.equal(trajectory(s,"A",{},rule).sessions[0].distance,20);
+  restore(s,clipped);
+  assert.equal(trajectory(s,"A",query(2000,9999),rule).sessions[0].distance,0);
+  assert.equal(trajectory(s,"A",query(2000,10000),rule).sessions[0].distance,20);
+  assert.equal((await archive()).sessions[0].entryAt,t+10000);
+});
+
+test("old clipped entries retain their distance, including when exported and restored again",async ctx=>{
+  const source=fixture(ctx),copy=fixture(ctx);
+  source.store.poll([point(0)]);
+  source.store.poll([point(10000,120)]);
+  source.store.poll([]);
+  restore(copy.store,await source.archive(query(2000,10000)));
+  copy.store.db.exec("ALTER TABLE session_entries DROP COLUMN arrival");
+  const legacy=await copy.archive();
+  assert.equal(legacy.sessions[0].entryMeters,20);
+  assert.equal(legacy.sessions[0].entryAt,t+10000);
+  assert.equal(trajectory(copy.store,"A",query(2000,9999),rule).sessions[0].distance,0);
+  restore(source.store,legacy);
+  assert.equal(trajectory(source.store,"A",{},rule).sessions[0].distance,20);
+  const bounds={minX:0,maxX:110,minZ:0,maxZ:200,enabled:true};
+  const limits=setRules(copy.store,{Paralon:bounds,HyperionVoid:{...bounds,enabled:false}});
+  const [alert]=(await positionAlerts(copy.store,{limits})).rows;
+  deleteAlert(copy.store,{snapshotId:copy.store.snapshotId,point:alert,limits});
+  assert.equal(copy.store.find("A")!.totalDistanceTraveled,0);
+  assert.equal(copy.store.sql("SELECT count(*) n FROM session_entries").get()!.n,0);
+});
+
 test("clipped idle and arrival mileage survive a filtered restore and a second full restore",async ctx=>{
   const source=fixture(ctx),copy=fixture(ctx),again=fixture(ctx);
   for(let i=0;i<=12;i++)source.store.poll([point(i*10000),point(i*10000,100+20*i,"B")]);

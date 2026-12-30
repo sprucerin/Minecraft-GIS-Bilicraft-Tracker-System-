@@ -67,7 +67,8 @@ export function TrajectoryViewer({
   function changeRoster(next:ReplayPlayer[]){
     play(false);
     setRoster(next);
-    if(follow==="*" ? next.length<2 : !next.some(p=>p.name===follow))watch("");
+    if(next.length===1)watch(next[0].name);
+    else if(follow==="*" ? next.length<2 : !next.some(p=>p.name===follow))watch("");
   }
   const [focus,locate]=useState<ReplayLink["position"]>();
   const pendingLink=useRef<ReplayLink|null>(null);
@@ -75,7 +76,7 @@ export function TrajectoryViewer({
     pendingLink.current=redirect?.position?redirect:null;
     if(redirect){
       play(false);
-      setRoster(togglePlayer([],redirect.name));watch("");
+      setRoster(togglePlayer([],redirect.name));watch(redirect.name);
       dimension(redirect.world==="HyperionVoid"?"HyperionVoid":"Paralon");
       change(redirect.range??initialRange());
     }
@@ -86,7 +87,7 @@ export function TrajectoryViewer({
     if(valid.length!==roster.length)changeRoster(valid);
   },[active,players,roster]);
   // Don't extend a timed run or replace its records underneath the encoder.
-  const {records:sourceRecords,loading,error,reset,ready}=useReplay(app,active && !playing && !video && !inspecting,names,range);
+  const {records:sourceRecords,shown,loading,error,reset,ready}=useReplay(app,active && !playing && !video && !inspecting,names,range);
   const [useRides,showRides]=useState(true);
   const rawRecords=useMemo(()=>sourceRecords.map(r=>r.trajectory[0]?.railOnly?
     {...r,trajectory:r.trajectory.slice(1)}:r),[sourceRecords]);
@@ -200,7 +201,8 @@ export function TrajectoryViewer({
       {!__VISITOR__ && <button disabled={app.travel.loading || !tracks.some(t=>t.rows.length)} onClick={save}><Download/>导出 GPX</button>}
       <button disabled={app.travel.loading || !timingResult} onClick={openVideo}><Video/>导出视频</button>
     </div>}>
-      <WorldTimeGroup world={world} range={range} change={change} zone={app.timeZone} onWorld={w=>{
+      <WorldTimeGroup world={world} range={range} change={change} zone={app.timeZone} shown={shown}
+        players={names.length?players.filter(p=>names.includes(p.name)):players} onWorld={w=>{
         watch("");dimension(w);
         if(soloRows && !playing && current?.world!==w) {
           const point=lastWhere(soloRows,p=>p.world===w);
@@ -234,7 +236,7 @@ export function TrajectoryViewer({
           </div>)}</div>
         </>}
       </details>}
-      <details className="group trackSettings" open><summary><SlidersHorizontal/>轨迹显示</summary>
+      <details className="group trackSettings"><summary><SlidersHorizontal/>轨迹显示</summary>
         {multi ? <small>按玩家颜色显示，共用同一条时间轴。</small> : <>
           <div className="choices trackModes">
             {(Object.keys(modes) as ColorMode[]).map(k=><button key={k} aria-pressed={mode===k} onClick={()=>color(k)}>{modes[k]}</button>)}
@@ -271,11 +273,11 @@ export function TrajectoryViewer({
           有效轨迹时长 {formatDurationChinese(Math.floor(figures.ms / 1000))}<br />均速 {fmt(figures.kmh)} km/h · {fmt(figures.kmh / 3.6)} 米/秒</div>)}
       </details>
     </Sidebar>
-  ,[app.travel,ranked,players,roster,world,range,app.timeZone,layers,tracks,mode,solid,trim,skipIdle,showTeleports,smooth,speed,trail,follow,fade,axis,playing,current?.world,rate,seconds,journeys,useRides,rawRecords,shares]);
+  ,[app.travel,ranked,players,roster,world,range,shown,app.timeZone,layers,tracks,mode,solid,trim,skipIdle,showTeleports,smooth,speed,trail,follow,fade,axis,playing,current?.world,rate,seconds,journeys,useRides,rawRecords,shares]);
   return <div className="workbench">{sidebar}
     <div className="playArea">
       <MapView readScene={readScene} focus={focus} enableRail={()=>setLayers(l=>({...l,rail:true}))} switchWorld={w=>{watch("");dimension(w)}} world={world} active={active} empty={!players.length} layers={layers} app={app}
-        inspectJump={inspect} playback={playback} cursors={cursors} follow={followIndex} time={time} seek={v=>move(v.time)} pause={()=>play(false)}
+        inspectJump={inspect} playback={playback} cursors={cursors} follow={followIndex} onPan={follow?()=>watch(""):undefined} time={time} seek={v=>move(v.time)} pause={()=>play(false)}
         message={error || (loading?"正在读取轨迹…":"")}>
         {!canPlay && !loading && <div className="empty"><div className="emptyIcon"><Route /></div><h1>{!players.length?"还没有玩家轨迹":!roster.length?"选择回放玩家":"当前条件下没有轨迹"}</h1>
           <p>{!players.length?(__VISITOR__?"有新的玩家轨迹时，回放列表会自动更新。":"导入数据后即可查看玩家的移动路径。"):!roster.length?"在侧栏选择一名或多名玩家。":"可以调整时间范围。"}</p></div>}

@@ -5,7 +5,7 @@ import { WorldTimeGroup, Slide, LayerList, Sidebar, ImportButton, type ViewProps
 import { HeatCurveEditor } from "./HeatCurveEditor";
 import { defaultHeatCurve } from "../utils/density";
 import { MapView } from "./MapView";
-import { api, clock, fmt, initialRange, query, rangeTime } from "../utils/api";
+import { api, clock, fixedPeriod, fmt, initialRange, query } from "../utils/api";
 import { defaultLayers } from "../map/vectors";
 import type { Camera, XY, Bounds } from "../map/coordinates";
 import type { HeatStyle } from "../utils/renderHeat";
@@ -17,7 +17,6 @@ import { HeatmapExportModal } from "./HeatmapExportModal";
 import { VideoExportModal } from "./VideoExportModal";
 import type { SceneView } from "../map/replayScene";
 import type { HeatView } from "../map/heatVideo";
-import { timeWindow } from "../shared";
 
 const palettes = {
   thermal: "热成像",
@@ -108,14 +107,14 @@ export function HeatmapCanvas({
   const frames=useFrame({world,status,active:active && !empty,range,style,readCamera,notify});
   const snapshot = frames.current?.data.world===world ? frames.current : undefined;
   const snap = snapshot?.data;
+  const shown=snap && snap.range.kind===range.kind && range.kind!=="custom" && range.kind!=="all"
+    ?fixedPeriod(range,players,undefined,Math.trunc(snap.at)):undefined;
   // Keep the packed arrays out of React prop comparisons, especially in dev mode.
   const hover = useMemo(() => snap && hoverFor(snap), [snap]);
   function openVideo() {
     const scene=readScene.current?.();
     if (!scene) return;
-    const now=Math.floor(Date.now()/60000)*60000;
-    const [from,to]=range.kind==="all" ? [players.reduce((t,p)=>Math.min(t,p.firstSeen),now),now] :
-      timeWindow(range.kind,rangeTime(range,"start"),rangeTime(range,"end"),now);
+    const {from,to}=fixedPeriod(range,players,shown);
     exportVideo({...scene,from,to,heat:style,layers,players,snapshotId:status.snapshotId});
   }
   const openExport = () => exportOpen(readCamera.current?.() ?? null);
@@ -136,8 +135,8 @@ export function HeatmapCanvas({
       <button disabled={empty || !key} onClick={openExport}><Download />导出图片</button>
       <button disabled={empty || !key} onClick={openVideo}><Video />导出视频</button>
     </div>}>
-      <WorldTimeGroup world={world} onWorld={setWorld} range={range} zone={app.timeZone} change={change}/>
-      <details className="group radarList" open><summary><Radar/>{app.status.feed?.state==="lost" || app.status.feed?.state==="delayed"?"上次在线":"在线玩家"} · {online.length}</summary>
+      <WorldTimeGroup world={world} onWorld={setWorld} range={range} zone={app.timeZone} change={change} players={players} shown={shown}/>
+      <details className="group radarList"><summary><Radar/>{app.status.feed?.state==="lost" || app.status.feed?.state==="delayed"?"上次在线":"在线玩家"} · {online.length}</summary>
         <input placeholder="搜索当前世界玩家" value={search} onChange={e => find(e.target.value)} />
         {online.filter(p => p.name.toLowerCase().includes(search.toLowerCase())).map(p => <div className="row" key={p.name}>
           <button className="radarPlayer" title={"定位 " + p.name} onClick={() => locate({

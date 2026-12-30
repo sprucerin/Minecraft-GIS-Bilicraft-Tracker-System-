@@ -1,8 +1,9 @@
-import {lazy,Suspense,useMemo,useState} from "react";
-import {ChartNoAxesColumn,History,Orbit,Route,TrainFront,Users} from "lucide-react";
+import {lazy,Suspense,useEffect,useMemo,useState} from "react";
+import {ChartNoAxesColumn,ChevronRight,History,Network,Orbit,Route,TrainFront,Users} from "lucide-react";
 import {jumpColors} from "../travel";
 import type {ReportKind,TravelEvent,TravelGroup,TravelStats,TravelTotals} from "../travelStats";
-import {customRange,date,fmt,instant} from "../utils/api";
+import {api,customRange,date,fmt,instant} from "../utils/api";
+import {railSystems} from "../utils/railSystems";
 import {duration} from "../utils/playerUtils";
 import {type ActivityRevision,useActivity} from "./ActivityCharts";
 import type {ViewState} from "./common";
@@ -44,6 +45,35 @@ function Ranking({rows,by,rail,choose}:{rows:TravelGroup[];by:Measure;rail:boole
   </div>;
 }
 
+function SystemStats({app,data,by}:{app:ViewState;data:TravelStats;by:Measure}){
+  const [catalog,set]=useState<{lines:unknown;systems:unknown}>();
+  useEffect(()=>{
+    set(undefined);
+    if(!app.map.railway)return;
+    const ctrl=new AbortController();
+    const read=(kind:string)=>api<unknown>("railway/"+kind,{signal:ctrl.signal}).catch(()=>undefined);
+    void Promise.all([read("lines"),read("systems?summary=1")]).then(([lines,systems])=>{
+      if(!ctrl.signal.aborted)set({lines,systems});
+    });
+    return ()=>ctrl.abort();
+  },[app.map.railway,app.status.mapId,app.manual]);
+  const rows=useMemo(()=>railSystems(data.lines??[],catalog?.lines,catalog?.systems,by),[data,catalog,by]);
+  const metrics=(v:TravelTotals)=><>
+    <span>{fmt(v.count)} 人次</span><span>{distance(v.meters)}</span><span>{duration(v.ms)}</span>
+  </>;
+  return <section className="panel systemStats">
+    <h2><Network/>铁路系统统计<Help label="铁路系统统计">按当前线路目录汇总。展开系统可查看所有线路，包括时段内无人乘坐的线路。排序与上方排行指标同步。快速车可能跨系统，单列统计。无法唯一匹配的历史线路归入未归属线路。</Help></h2>
+    {!catalog && app.map.railway?<small>正在读取铁路系统与线路…</small>:<>
+      {!Array.isArray(catalog?.lines) && <small>线路目录暂不可用，保留已记录的行程汇总。</small>}
+      {!!rows.length && <div className="systemRow systemHead"><span>系统 / 线路</span><span>乘车人次</span><span>乘车里程</span><span>乘车时长</span></div>}
+      {rows.map(r=><details key={r.id}>
+        <summary className="systemRow"><strong><ChevronRight/>{r.label}<small>{r.lines.length} {r.id==="express"?"项":"条"}</small></strong>{metrics(r)}</summary>
+        {r.lines.map(l=><div key={l.id} className="systemRow systemLine"><span>{l.label}</span>{metrics(l)}</div>)}
+      </details>)}
+    </>}
+  </section>;
+}
+
 type Props={kind:ReportKind;app:ViewState;period:string;scope:string;revision:ActivityRevision;choose:(player:string)=>void};
 export function TravelReport({kind,app,period,scope,revision,choose}:Props){
   const rail=kind==="rail";
@@ -58,16 +88,16 @@ export function TravelReport({kind,app,period,scope,revision,choose}:Props){
   };
   if(!data)return error?<p className="warning">{error}</p>:<p role="status">正在读取{title}…</p>;
   const {total,groups,players,recent}=data;
-  if(!total.count)return <div className="quiet"><Icon/>
+  if(!total.count)return <><div className="quiet"><Icon/>
     <h2>{rail?"所选时段没有乘车记录":"所选时段没有识别到传送"}</h2>
     <p>{rail?"只统计实时列车确认的乘车行程，沿铁路移动不会自动计入。":"可扩大时间范围，查看其他时段的传送记录。"}</p>
-  </div>;
+  </div>{rail && app.map.railway && <SystemStats data={data} by={by} app={app}/>}</>;
   return <>
     {error && <p className="warning">更新失败，暂时显示上次统计结果。{error}</p>}
     <div className="panel reportTotals">
       <div className="row between"><h2><Icon/>{title}
         <Help label={title}>{rail?
-          "每位乘客的一段连续乘车记录计 1 人次，同车多人分别计入。只统计时段内的观测，里程按回放路径估算。只有一次观测时，计 1 人次，时长和里程均为 0。快速车按计划起终站分组，实际观测区间见下方记录。":
+          "每位乘客的一段连续乘车记录计 1 人次，同车多人分别计入。同站上下车且乘车不足 1 分钟的完整行程不计入。里程按时段内回放路径估算。快速车按计划起终站分组，实际观测区间见下方记录。":
           "以到达时刻归入所选时段。位移为起终点的三维直线距离，已从移动里程中扣除。类别表示主要判定依据。已确认的乘车、换世界和记录中断不计入传送。"}</Help>
       </h2><small>{rail?"仅统计实时列车确认的乘车行程":"按当前判定结果统计，已排除确认的乘车移动"}</small></div>
       <div className="metrics">
@@ -89,6 +119,7 @@ export function TravelReport({kind,app,period,scope,revision,choose}:Props){
       <Ranking rows={groups} by={by} rail={rail}/>
       <Ranking rows={players} by={by} rail={rail} choose={choose}/>
     </div>
+    {rail && <SystemStats data={data} by={by} app={app}/>}
     <div className="panel recentTravel">
       <div className="row between"><h2><History/>{rail?"近期乘车记录":"近期传送记录"}</h2>
         <small>最近 {recent.length} 条 · {app.timeZone}</small></div>

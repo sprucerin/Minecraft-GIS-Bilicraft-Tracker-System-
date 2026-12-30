@@ -16,6 +16,7 @@ export function useReplay(app:ViewState, active:boolean, names:string[], range:R
   const visible=usePageVisible();
   const cache=useRef(new Map<string,Memo>());
   const [records,set]=useState<RecordSet[]>([]);
+  const [shown,showPeriod]=useState<{from:number;to:number}>();
   const [loading,busy]=useState(false),[error,fail]=useState("");
   const [minute,tick]=useState(0);
   const filter=query(range,"all");
@@ -104,6 +105,7 @@ export function useReplay(app:ViewState, active:boolean, names:string[], range:R
         }));
         if(ctrl.signal.aborted)return;
         cache.current=next;
+        if(bounds)showPeriod({from:bounds[0],to:bounds[1]});
         set(old=>old.length===data.length && old.every((record,i)=>record===data[i])?old:data);
         last.current=key;loaded(identity);fail("");
       }catch(e){if(!ctrl.signal.aborted)fail(errorText(e))}
@@ -125,5 +127,5 @@ export function useReplay(app:ViewState, active:boolean, names:string[], range:R
   // Keep the current group during a timed run or encode. A different roster,
   // time window or database must never inherit the previous group's lanes.
   const ready=reset===identity && (!active || last.current===key);
-  return {records:ready?records:empty,ready,loading,error:!filter?"请确认起止时间":error,reset};
+  return {records:ready?records:empty,shown:ready && rolling?shown:undefined,ready,loading,error:!filter?"请确认起止时间":error,reset};
 }

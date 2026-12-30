@@ -19,6 +19,7 @@ import {segments} from "../src/map/playback.ts";
 import {breakReason} from "../src/travel.ts";
 import type {TrainingRun} from "../src/learning.ts";
 import {settings} from "../server/validation.ts";
+import {railSystems} from "../src/utils/railSystems.ts";
 
 const world="Paralon",t=1700000000000;
 const point=(name:string,dt:number,x:number,z=100)=>({name,world,x,y:64,z,timestamp:t+dt,endTime:t+dt});
@@ -39,6 +40,52 @@ const rail={features:[
   edge("other","u","v",[[140,100],[140,200]])
 ]};
 const read=(s:Store,name="Alice")=>rideReplay({name,...trajectory(s,name,{},1,"visitor")});
+
+test("a brief same-station boarding stays raw but is omitted from replay and statistics; a full loop survives",ctx=>{
+  const s=new Store(":memory:"),monitor=new RideMonitor(s);
+  ctx.after(()=>s.db.close());
+  monitor.network(rail,[{id:"red",name:"红线"}]);
+  s.poll([point("Alice",0,100)]);
+  monitor.observe([train(100,100)],t+1000);
+  monitor.observe([train(104,100)],t+3000);
+  monitor.observe([train(104,100,[])],t+4000);
+  monitor.observe([train(100,100)],t+5000);
+  monitor.observe([],t+6000);
+  assert.equal(s.sql("SELECT count(*) n FROM rail_fixes").get()!.n,3);
+  assert.equal(read(s).trips.length,0);
+  assert.ok(!read(s).record.trajectory.some(p=>p.ride));
+  assert.equal(railStats(s,t,t+6000).total.count,0);
+  for(let i=0;i<=10;i++)monitor.observe([train(100+10*Math.min(i,10-i),100)],t+7000+i*6000);
+  monitor.observe([],t+68000);
+  const {trips}=read(s);
+  assert.equal(trips.length,1);
+  assert.equal(trips[0].last.station,trips[0].start.station);
+  const stats=railStats(s,t,t+69000);
+  assert.deepEqual(stats.total,{count:1,ms:60000,meters:100});
+  assert.equal(stats.lines[0].lineId,"red");
+  assert.equal(railStats(s,t+61000,t+68000).total.count,1);
+  assert.equal(railStats(s,t+7000,t+13000).total.count,1);
+});
+
+test("rail system rollups include unused lines and never double-count ambiguous or cross-system services",()=>{
+  const sample={count:1,meters:40,ms:3000};
+  const values=[{...sample,label:"红线"},{...sample,label:"环线",lineId:"a"},
+    {...sample,label:"环线"},{...sample,label:"X → Y",express:true}];
+  const rows=railSystems(values,[
+    {id:"r",name:"红线",systemId:"city"},{id:"a",name:"环线",systemId:"city"},
+    {id:"b",name:"环线",systemId:"suburbs"},{id:"unused",name:"蓝线",systemId:"city"},
+    {id:"contact",name:"联络线",systemId:"city"}
+  ],[{id:"city",name:"市区线网"}],"meters");
+  assert.equal(rows[0].label,"市区线网");
+  assert.equal(rows[0].lines.length,3);
+  assert.equal(rows[0].lines[2].count,0);
+  assert.equal(rows[0].count,2);
+  assert.equal(rows[0].meters,80);
+  assert.equal(rows[0].ms,6000);
+  assert.equal(rows.reduce((n,r)=>n+r.count,0),4);
+  assert.equal(rows.find(r=>r.id==="other")?.count,1);
+  assert.equal(rows.find(r=>r.id==="express")?.count,1);
+});
 
 test("one automatic server sampler runs without a browser, shares map metadata and discards late results after cancellation",async ctx=>{
   const s=new Store(":memory:"),remote=new Remote(),poller=new Poller(s,remote);

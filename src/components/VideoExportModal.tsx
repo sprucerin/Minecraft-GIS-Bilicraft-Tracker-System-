@@ -27,7 +27,7 @@ export function VideoExportModal({job,close}:{job:ReplayJob|HeatView;close:()=>v
   const [full,setFull]=useState(false);
   const [border,setBorder]=useState<Bounds>();
   const [borderError,borderFail]=useState("");
-  const [range,setRange]=useState(()=>customRange());
+  const [range,setRange]=useState(()=>heat?customRange(heat.from,heat.to):customRange());
   const period=rangeInZone(range);
   const [mode,setMode]=useState<HeatMode>("blend");
   const [initial,setInitial]=useState("0");

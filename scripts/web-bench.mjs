@@ -44,7 +44,13 @@ try {
   }
   const executablePath = process.env.CHROME_PATH;
   browser = await chromium.launch({ executablePath, channel: executablePath ? undefined : "chrome", headless: true });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 },timezoneId:"Asia/Kathmandu" });
+  async function expand(client,...groups){
+    for(const title of groups){
+      const summary=client.locator("aside:visible .sideContent > details > summary").filter({hasText:title});
+      if(!await summary.evaluate(el=>el.parentElement.open))await summary.click();
+    }
+  }
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   // Sample names and avatar requests stay local.
@@ -123,7 +129,10 @@ try {
   assert.equal(await plot.locator("circle").count(),2);
   await panel.locator("summary").click();
   await page.getByText("热力图外观",{exact:true}).click();
+  await expand(page,"在线玩家");
   await button("查看 SampleA 的轨迹").click();
+  await expand(page,"回放玩家","轨迹显示");
+  assert.equal(await page.getByLabel("镜头跟随").inputValue(),"SampleA");
   await page.getByLabel("选择玩家").selectOption("SampleB");
   await page.locator('input[aria-label="时长"]:enabled').fill("1");
   await checkVisitor();
@@ -133,6 +142,7 @@ try {
   await second.route("https://**", route => route.abort());
   await second.goto(visitor);
   await second.getByRole("button", { name: "轨迹回放", exact: true }).click();
+  await expand(second,"回放玩家","轨迹显示");
   assert.equal(await second.getByRole("slider", { name: "传送识别灵敏度", exact: true }).count(),0);
   const reused=second.waitForResponse(r=>r.url().includes("/api/players/SampleA?"));
   await second.getByLabel("选择玩家").selectOption("SampleA");
@@ -140,8 +150,21 @@ try {
   assert.ok(new URL(replay.url()).searchParams.has("cursor"));
   assert.ok((await replay.json()).patchFrom);
   await second.locator('input[aria-label="时长"]:enabled').waitFor();
+  assert.equal(await second.getByLabel("镜头跟随").inputValue(),"SampleA");
+  const mapTarget=second.locator(".playArea .mapTarget");
+  await mapTarget.hover();
+  const center=(await second.locator(".playArea .pointerReadout").innerText()).match(/X (-?\d+)\s+Z (-?\d+)/);
+  assert.ok(center && Math.hypot(+center[1]-6216,+center[2]+5519)<60,"selected player should be in the map center: "+center);
+  const viewport=await mapTarget.boundingBox();
+  await second.mouse.down();
+  await second.mouse.move(viewport.x+viewport.width/2+85,viewport.y+viewport.height/2,{steps:5});
+  await second.mouse.up();
+  assert.equal(await second.getByLabel("镜头跟随").inputValue(),"");
+  await second.getByLabel("镜头跟随").selectOption("SampleA");
+  await second.getByLabel("镜头跟随").selectOption("");
   await second.getByRole("button",{name:"速度图"}).click();
   await second.getByRole("button",{name:"海拔图"}).click();
+  assert.equal(await second.getByLabel("镜头跟随").inputValue(),"");
   const graph=second.locator(".profilePlot canvas");
   await graph.hover();
   assert.match(await second.locator(".profileReadout").innerText(),/UTC[\s\S]*速度[\s\S]*米\/秒[\s\S]*海拔 64 米/);
@@ -184,7 +207,10 @@ try {
   await button("玩家统计").click();
   const presence=page.locator(".trend.presence");
   await presence.locator(".plot").waitFor();
-  assert.equal(await presence.locator("path[stroke]").count(),2);
+  assert.equal(await presence.locator("svg > path[stroke]").count(),2);
+  await presence.locator(".dayBoundaries path[stroke-dasharray]").waitFor({state:"attached"});
+  assert.equal(await page.locator(".statsRange .zone").innerText(),await page.evaluate(()=>Intl.DateTimeFormat().resolvedOptions().timeZone));
+  assert.ok((await presence.locator(".axis span").allTextContents()).every(t=>/^\d\d(-\d\d|:00)$/.test(t)));
   assert.match(await presence.locator(".chartReadout").innerText(),/在线 2 人[\s\S]*活跃 2 人[\s\S]*挂机 0 人/);
   assert.deepEqual(await page.locator(".statsTabs button").allTextContents(),["全服统计","玩家列表","铁路统计","传送统计"]);
   assert.equal(await page.locator(".boards .board").count(),4);
@@ -284,6 +310,7 @@ try {
   assert.doesNotMatch((await manager.locator(".traffic").allInnerTexts()).join(" "),/SampleA|SampleB/);
   await manager.locator("nav").getByText("轨迹回放").click();
   await manager.getByRole("button", { name: "导出 GPX" }).waitFor();
+  await expand(manager,"回放玩家","轨迹显示");
   await manager.getByLabel("选择玩家").selectOption("SampleA");
   await manager.locator('input[aria-label="时长"]:enabled').waitFor();
   await manager.getByLabel("显示传送连线").check();
@@ -459,7 +486,7 @@ try {
       for(const mode of ["持续累积","余辉拖尾"]){
         await btn("导出视频").click();
         await btn(mode).click();
-        assert.equal(await modal.getByLabel("开始时间").inputValue(),await modal.getByLabel("结束时间").inputValue());
+        assert.notEqual(await modal.getByLabel("开始时间").inputValue(),await modal.getByLabel("结束时间").inputValue());
         assert.equal(await modal.getByRole("button",{name:"现在时刻"}).count(),2);
         await btn("使用地图时间范围").click();
         assert.notEqual(await modal.getByLabel("开始时间").inputValue(),await modal.getByLabel("结束时间").inputValue());
@@ -480,6 +507,7 @@ try {
       }
       console.log("Decoded crossfade, accumulation, point decay, side panel and corner coverage verified.");
       await btn("轨迹回放").click();
+      await expand(client,"回放玩家","轨迹显示");
       await client.getByLabel("选择玩家").selectOption("SampleA");
       await client.locator('input[aria-label="时长"]:enabled').fill("2");
       const history=client.locator(".rideHistory");
@@ -506,7 +534,7 @@ try {
   // Keep the static railway layer interactive in both views without contacting a real map.
   mock.get("/api/v1/config",(_,res)=>res.json({}));
   mock.get("/api/v1/systems",(_,res)=>res.json([{id:"city",name:"市区线网"}]));
-  mock.get("/api/v1/lines",(_,res)=>res.json([{id:"1",name:"环城线",systemId:"city"}]));
+  mock.get("/api/v1/lines",(_,res)=>res.json([{id:"1",name:"环城线",systemId:"city"},{id:"demo",name:"折线快线",systemId:"city"}]));
   mock.get("/api/v1/stations",(_,res)=>res.json({}));
   mock.get("/api/v1/geojson",(_,res)=>res.json({features:[
     {properties:{lineId:"1"},geometry:{type:"LineString",coordinates:[[6000,-5600],[6100,-5400]]}},
@@ -516,6 +544,7 @@ try {
   service.store.configure({...service.store.cfg,railwayUrl:map+"/"});
   await manager.reload();
   await manager.locator("nav").getByText("轨迹回放").click();
+  await expand(manager,"回放玩家");
   await manager.getByLabel("选择玩家").selectOption("SampleA");
   await manager.locator('input[aria-label="时长"]:enabled').fill("60");
   const gpx=manager.getByRole("button",{name:"导出 GPX",exact:true});
@@ -536,6 +565,9 @@ try {
       if(replay)await client.locator("nav").getByText("轨迹回放").click();
       const players=side.locator(replay?".playerPicker":".radarList");
       await players.waitFor();
+      assert.equal(await side.locator(".sideContent > details[open]").count(),0);
+      assert.equal(await side.locator(".sideHandle").getAttribute("aria-expanded"),"true");
+      await expand(client,"地图图层",...(replay?["回放玩家","轨迹显示"]:["在线玩家"]));
       assert.match(await players.locator("summary").innerText(),replay?/回放玩家/:/在线玩家/);
       assert.match(await players.evaluate(n=>n.nextElementSibling.querySelector("summary").innerText),/地图图层/);
       const direct=side.getByRole("checkbox",{name:"允许铁路底图直连"});
@@ -627,7 +659,6 @@ try {
       }
       await client.setViewportSize({width:390,height:844});
       const mobile=side.locator(".mobileTitle");
-      await mobile.click();
       await side.locator(".sideFoot").waitFor();
       assert.equal(await mobile.getAttribute("aria-expanded"),"true");
       await mobile.click();
@@ -680,6 +711,11 @@ try {
     await btn("铁路统计").click();
     const recent=client.locator(".recentTravel");
     await recent.getByText("折线快线").waitFor();
+    const system=client.locator(".systemStats details").filter({hasText:"市区线网"});
+    await system.locator("summary").click();
+    assert.match(await system.locator("summary").innerText(),/1 人次[\s\S]*6秒/);
+    assert.equal(await system.locator(".systemLine").count(),2);
+    assert.match(await system.locator(".systemLine").first().innerText(),/折线快线[\s\S]*1 人次/);
     assert.match(await client.locator(".reportTotals").innerText(),/1 人次[\s\S]*1 人[\s\S]*6秒/);
     await btn("按时长").click();
     assert.match(await client.locator(".travelRanking").first().innerText(),/6秒/);
@@ -726,21 +762,25 @@ try {
   }
   await manager.reload();
   const action=name=>manager.getByRole("button",{name,exact:true});
+  await expand(manager,"世界与时间");
   await action("自定义").click();
-  const startField=manager.getByLabel("开始时间",{exact:true}),endField=manager.getByLabel("结束时间",{exact:true});
+  const startField=manager.getByLabel("开始时间",{exact:true}).filter({visible:true}),endField=manager.getByLabel("结束时间",{exact:true}).filter({visible:true});
   const startValue=await startField.inputValue();
-  assert.ok(startValue && startValue===await endField.inputValue());
+  assert.ok(startValue && startValue!==await endField.inputValue());
   const shift=async (group,label)=>manager.getByRole("group",{name:"快捷调整"+group}).getByRole("button",{name:label,exact:true}).click();
   const duration=async()=>Date.parse((await endField.inputValue())+"Z")-Date.parse((await startField.inputValue())+"Z");
+  assert.equal(await duration(),86400000);
   await shift("起点","-0.5h");await shift("终点","+1h");
-  assert.equal(await duration(),5400000);
+  assert.equal(await duration(),86400000+5400000);
   await shift("起点","+0.5h");await shift("终点","-1h");
-  assert.equal(await duration(),0);
+  assert.equal(await duration(),86400000);
+  await shift("起点","现在时刻");
   await shift("终点","现在时刻");
   assert.ok(await duration()>=0 && await duration()<30000);
   await shift("起点","-1h");
   assert.ok(await manager.locator(".timeShortcuts").first().evaluate(n=>n.scrollWidth<=n.clientWidth));
   await action("轨迹回放").click();
+  await expand(manager,"回放玩家","轨迹显示");
   await manager.getByLabel("选择玩家").selectOption("ProfileTest");
   await manager.getByLabel("倍速",{exact:true}).fill("1");
   const seconds=manager.getByLabel("时长",{exact:true});
@@ -768,6 +808,23 @@ try {
   assert.doesNotMatch(await manager.locator(".profileReadout").innerText(),/速度/);
   await action("海拔图").click();
   assert.equal(await profile.count(),0);
+  await expand(manager,"世界与时间");
+  await action("自定义").click();
+  assert.equal(await duration(),86400000);
+  await action("玩家统计").click();
+  await manager.locator(".periodReadout").waitFor();
+  const rangeTexts=await manager.locator(".periodReadout time").allTextContents();
+  await action("自定义").click();
+  assert.equal(await duration(),7*86400000);
+  await manager.locator(".periodReadout").waitFor();
+  assert.deepEqual(await manager.locator(".periodReadout time").allTextContents(),rangeTexts);
+  await action("系统设置").click();
+  await action("导出数据").click();
+  const exportDialog=manager.getByRole("dialog");
+  await exportDialog.getByRole("button",{name:"1 小时",exact:true}).click();
+  await exportDialog.getByRole("button",{name:"自定义",exact:true}).click();
+  assert.equal(await duration(),3600000);
+  await exportDialog.getByRole("button",{name:"关闭",exact:true}).click();
   console.log("Custom times, population readouts, speed and altitude, and independent skips verified.");
   const response=await manager.request.get(admin+"/api/performance");
   assert.ok(response.ok());

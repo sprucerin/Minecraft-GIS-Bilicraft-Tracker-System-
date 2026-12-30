@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Activity, ChevronLeft, ChevronRight } from "lucide-react";
-import { api, errorText, fmt, instant, date, clock } from "../utils/api";
+import { api, errorText, fmt, instant } from "../utils/api";
+import {presenceAxis} from "../utils/presenceAxis";
 import type { DayActivity, PersonalActivity, ServerActivity } from "../activity";
 import type {ReportKind,TravelStats} from "../travelStats";
 import type { OnlineSession } from "../types";
@@ -140,7 +141,7 @@ export function PersonalCharts({data,zone,replay,filter,selected}: {data: Detail
   </>;
 }
 
-type Series = {xs: number[]; ys: number[]; labels?: string[]; idle?:number[]};
+type Series = {xs: number[]; ys: number[]; labels?: string[]; idle?:number[];midnights?:number[];zone?:string};
 function plot({xs,ys}: Series,step: boolean,ceiling?:number) {
   const max = ceiling ?? ys.reduce((m,y)=>Math.max(m,y),0);
   const start = xs[0], span = xs.at(-1)!-start;
@@ -194,16 +195,35 @@ function Trend({series,title,help,unit,color,step=false}: {series:Series;title:s
   const value = (n:number) => unit==="小时" ? duration(n*3600000) : fmt(n)+" "+unit;
   const label = labels?.[at] ?? instant(timestamp);
   const breakdown=idle?"活跃 "+value(ys[at]-idle[at])+" 挂机 "+value(idle[at]):"";
-  const ticks = labels
+  const area=useRef<HTMLDivElement>(null);
+  const [width,resize]=useState(720);
+  useEffect(()=>{
+    if(!step || !area.current)return;
+    const observer=new ResizeObserver(([entry])=>resize(entry.contentRect.width));
+    observer.observe(area.current);
+    return ()=>observer.disconnect();
+  },[step]);
+  const ticks=useMemo(()=>labels
     ? [...new Set([0,Math.floor((xs.length-1)/2),xs.length-1])].map(i=>({x:x(xs[i]),text:labels[i].slice(5)}))
-    : (span?[0,.5,1]:[.5]).map(t=>({x:t*1000,text:span<86400000 ? clock(start+t*span) : date(start+t*span).slice(5,16)}));
+    : presenceAxis(start,start+span,series.midnights!,series.zone!,width).map(t=>({x:x(t.time),text:t.text})),
+    [labels,xs,x,start,span,series,width]);
+  const background=useMemo(()=>{
+    if(!series.midnights?.length)return null;
+    const edges=series.midnights.map(x);
+    const bands=edges.map((u,i)=>i%2?"":"M"+u+" 0H"+(edges[i+1]??1000)+"V130H"+u+"Z").join("");
+    return <g className="dayBoundaries">
+      <path d={bands} fill="white" opacity=".045"/>
+      <path d={edges.map(u=>"M"+u+" 0V130").join("")} stroke="white" opacity=".5"
+        strokeDasharray="4 4" vectorEffect="non-scaling-stroke"/>
+    </g>;
+  },[series.midnights,x]);
   return <section className={"trend"+(step?" presence":"")} style={{"--series":color} as React.CSSProperties}>
     <div className="row between"><h3>{title}{help && <Help label={title}>{help}</Help>}</h3><small>峰值 {value(max)}</small></div>
     <div className="chartReadout"><b>{idle?"在线 ":""}{value(ys[at])}</b>
       {idle && <><span>活跃 {value(ys[at]-idle[at])}</span><span className="idleCount">挂机 {value(idle[at])}</span></>}
       <small>{label}</small>
     </div>
-    <div className="plot" role="slider" aria-label={title} aria-valuemin={0} aria-valuemax={xs.length-1} aria-valuenow={at}
+    <div ref={area} className="plot" role="slider" aria-label={title} aria-valuemin={0} aria-valuemax={xs.length-1} aria-valuenow={at}
       aria-valuetext={label+" "+value(ys[at])+" "+breakdown} tabIndex={0}
       onPointerMove={point} onPointerDown={point} onPointerLeave={e=>{if(e.pointerType==="mouse") inspect(undefined);}}
       onKeyDown={e=>{
@@ -215,6 +235,7 @@ function Trend({series,title,help,unit,color,step=false}: {series:Series;title:s
         <defs><linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity=".27"/><stop offset="100%" stopColor={color} stopOpacity=".02"/>
         </linearGradient></defs>
+        {background}
         {span>0 && <path d={path+"V130H0Z"} fill={"url(#"+id+")"} />}
         <path d={path} vectorEffect="non-scaling-stroke" fill="none" stroke={color} strokeWidth={idle?2.6:2} strokeLinejoin="round" />
         {idlePath && <path d={idlePath} vectorEffect="non-scaling-stroke" fill="none" stroke="var(--idle)" strokeWidth="1.6" strokeLinejoin="round"/>}
@@ -223,19 +244,23 @@ function Trend({series,title,help,unit,color,step=false}: {series:Series;title:s
         {idle && <b style={{top:y(idle[at])*100/130+"%",background:"var(--idle)"}}/>}
       </i>
     </div>
-    <div className="axis">{ticks.map(t=><span key={t.x} style={{left:t.x/10+"%"}}>{t.text}</span>)}</div>
+    <div className="axis">{ticks.map(t=>{
+      const left=t.x*width/1000;
+      const transform=step?`translateX(clamp(${-left}px, -50%, calc(${width-left}px - 100%)))`:undefined;
+      return <span key={t.x} style={{left:t.x/10+"%",transform}}>{t.text}</span>;
+    })}</div>
   </section>;
 }
 
-function Graphs({data}:{data:ServerActivity}) {
+function Graphs({data,zone}:{data:ServerActivity;zone:string}) {
   const series = useMemo(()=>{
     const xs=data.days.map((_,i)=>i), labels=data.days.map(d=>d.day);
     return {
-      presence:{xs:data.presence.map(t=>t[0]),ys:data.presence.map(t=>t[1]),idle:data.presence.map(t=>t[2])},
+      presence:{xs:data.presence.map(t=>t[0]),ys:data.presence.map(t=>t[1]),idle:data.presence.map(t=>t[2]),midnights:data.midnights,zone},
       hours:{xs,labels,ys:data.days.map(d=>d.onlineMs/3600000)},
       distance:{xs,labels,ys:data.days.map(d=>d.distance)}
     };
-  },[data]);
+  },[data,zone]);
   return <div className="trendGrid">
     <Trend title="在线玩家数量" series={series.presence} unit="人" color="#62dcb8" step />
     <Trend title="每日累计在线时长" help={"按所选时区的自然日，累加当日所有玩家在筛选时段内的在线时长。包含挂机" + (__VISITOR__ ? "" : "，排除黑名单") + "。例如两人同时在线 1 小时，共计 2 小时。"} series={series.hours} unit="小时" color="#ffba5c" />
@@ -248,7 +273,7 @@ export function ServerTrends({period,scope,zone,revision}:{period:string;scope:s
   return <div className="panel serverTrends">
     <div className="row between"><h2><Activity />全服统计</h2><small>{zone}{!__VISITOR__ && " · 已排除黑名单玩家"}</small></div>
     {error && <p className="warning">{error}</p>}
-    {data ? data.days.length?<Graphs data={data} />:<p>所选时段暂无观测</p> : !error && <p role="status">正在汇总游戏会话…</p>}
+    {data ? data.days.length?<Graphs data={data} zone={zone}/>:<p>所选时段暂无观测</p> : !error && <p role="status">正在汇总游戏会话…</p>}
     {!!data?.days.length && <WeekGrid from={data.from} to={data.to} timeline={data.timeline} zone={zone}/>}
     {!!data?.unallocatedMs && <small>历史累计中另有 {duration(data.unallocatedMs)} 缺少游戏会话明细，未计入每日累计在线时长和在线时间轴。</small>}
   </div>;

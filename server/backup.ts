@@ -1,4 +1,5 @@
 import {displayZone,exportData,selection,type Selection} from "./exportSelection.ts";
+import {hasEntryArrival} from "./sessionEntries.ts";
 import {normalizedLimits,outOfBounds,type Limits} from "../src/positionAlerts.ts";
 import { DatabaseSync } from "node:sqlite";
 import { createWriteStream } from "node:fs";
@@ -32,7 +33,7 @@ function railFixes(input:unknown,start:number):RailFix[] {
     }
     if(r.express!==undefined && typeof r.express!=="boolean")throw Error("列车类型无效");
     return {run,time:at,x:coord(r.x),z:coord(r.z),matched:r.matched,via,end:r.end,
-      express:r.express,lineName:r.lineName===undefined?undefined:label(r.lineName),
+      express:r.express,lineId:r.lineId===undefined?undefined:label(r.lineId),lineName:r.lineName===undefined?undefined:label(r.lineName),
       origin:r.origin===undefined?undefined:label(r.origin),destination:r.destination===undefined?undefined:label(r.destination),
       station:r.station===undefined?undefined:label(r.station),kph:r.kph===undefined?undefined:number(r.kph,0,2000)};
   });
@@ -167,6 +168,7 @@ export function restore(store: Store, data: unknown, restoreLearning?:()=>void) 
     if(extended && root.positionAlertCount!==alerts)throw Error("异常位置数量不符");
     store.set("alertThrough",through);
     const add = store.sql("INSERT INTO sessions VALUES(?,?,?,?,?,?,?)");
+    let addEntry;
     for (const row of sessions) {
       const s = object(row),
         name = label(s.playerName);
@@ -177,7 +179,13 @@ export function restore(store: Store, data: unknown, restoreLearning?:()=>void) 
       add.run(name + "-" + start, name, start, end, (end - start) / 1000, label(s.world), number(s.distance));
       if(s.entryMeters!==undefined || s.entryAt!==undefined){
         const arrival=number(s.entryAt,start,end,true);
-        store.sql("INSERT INTO session_entries VALUES(?,?,?)").run(name+"-"+start,arrival,number(s.entryMeters,0,number(s.distance)));
+        if(!addEntry){
+          // Only a deliberate replacement import needs to upgrade an old table.
+          // clear() has emptied it, and any failed restore rolls back the DDL too.
+          if(!hasEntryArrival(store))store.db.exec("ALTER TABLE session_entries ADD COLUMN arrival INTEGER NOT NULL");
+          addEntry=store.sql("INSERT INTO session_entries(sessionId,arrival,meters) VALUES(?,?,?)");
+        }
+        addEntry.run(name+"-"+start,arrival,number(s.entryMeters,0,number(s.distance)));
       }
       if(s.gaps!==undefined){
         if(!Array.isArray(s.gaps))throw Error("会话缺失区间无效");

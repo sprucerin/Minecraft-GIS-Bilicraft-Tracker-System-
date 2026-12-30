@@ -10,6 +10,7 @@ export type ServerActivity = {
   from: number;
   to: number;
   days: DayActivity[];
+  midnights: number[];
   // A step changes at this instant and lasts until the next event.
   timeline: [time: number, players: number][];
   // Display only. The weekly averages still use the observed timeline above.

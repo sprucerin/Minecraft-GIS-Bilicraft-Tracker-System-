@@ -16,6 +16,21 @@ export function sameRide(a:Point,b:Point) {
 
 export type RideTrip={name:string;world:string;start:RailFix;last:RailFix;matched:boolean};
 
+// Require both observed ends. A clipped window or a lost signal at a station
+// must not discard the visible portion of a longer ride.
+function withoutShortBoardings(points:Point[]){
+  const omit=new Set<number>();
+  let first:RailFix|undefined;
+  for(const p of points)for(const f of p.railFixes??[]){
+    if(f.run!==first?.run)first=f;
+    if(first.time!==first.run || f.time-first.time>=60000 || (f.end!=="left" && f.end!=="gone"))continue;
+    if(first.station && first.station===f.station)omit.add(f.run);
+  }
+  if(!omit.size)return points;
+  return points.map(p=>p.railFixes?.some(f=>omit.has(f.run))
+    ?{...p,railFixes:p.railFixes.filter(f=>!omit.has(f.run))}:p);
+}
+
 // A confirmed passenger run can span a break in the independent player
 // feed. Only bridge the two observed rail samples, never a walking segment.
 function continuousAcross(a:Point,b:Point){
@@ -68,8 +83,9 @@ export function railAnchor(p:Point,from:number,to:number):Point|undefined{
 // Expand only the displayed path. The synchronized raw points, IDs, heatmap
 // and backups retain the original Dynmap observations.
 export function rideReplay(record:RecordSet) {
-  const raw=record.trajectory, trips:RideTrip[]=[];
-  if(!raw.some(p=>p.railFixes?.length))return {record,trips};
+  const trips:RideTrip[]=[];
+  if(!record.trajectory.some(p=>p.railFixes?.length))return {record,trips};
+  const raw=withoutShortBoardings(record.trajectory);
   const rows:Point[]=[];
   for(let begin=0;begin<raw.length;){
     let end=begin+1;

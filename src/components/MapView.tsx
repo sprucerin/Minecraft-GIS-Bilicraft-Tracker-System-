@@ -47,6 +47,7 @@ type Props = {
   box?: Bounds | null; select?: (b: Bounds | null) => void;
   sample?:SampleView;
   inspectJump?:(enabled:boolean)=>void;
+  onPan?:()=>void;
   playback?: (world: string) => ReturnType<typeof groupLayers>;
   cursors?: ReturnType<typeof frame>[]; time?: number; follow?: number | "all"; seek?: (v:Visit)=>void; pause?:()=>void;
 };
@@ -113,6 +114,7 @@ export function MapView(p: Props) {
   useLayoutEffect(() => {
     const instance = engine.current = createEngine(target.current!, scale.current!, {
       heat:!!latest.current.props.heatControl,
+      pan:()=>latest.current.props.onPan?.(),
       moved: c=>{setCamera(c);latest.current.props.onCamera?.(c)},
       select: b => { latest.current.props.select?.(b); mark(false); },
       player: n => latest.current.props.onPlayer?.(n),
@@ -318,6 +320,7 @@ export function MapView(p: Props) {
       <button className="icon" title="放大" onClick={() => zoom(.5)}><Plus /></button>
       <button className="icon" title="缩小" onClick={() => zoom(-.5)}><Minus /></button>
       <button className="icon" title="重置视图" onClick={() => {
+        p.onPan?.();
         engine.current?.home();
         if (p.heatControl && !p.heatControl.frozen) p.heatControl.settle();
       }}><LocateFixed /></button>

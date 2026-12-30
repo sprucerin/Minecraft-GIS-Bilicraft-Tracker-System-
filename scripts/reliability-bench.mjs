@@ -71,6 +71,7 @@ try{
  poll();
  console.log("Settings merge, rotation cancellation and alert confirmation passed");
  await page.goto(vurl);await btn("轨迹回放").click();
+ await page.locator("aside:visible .playerPicker > summary").click();
  let begun=0,failed=0,finished=0;
  const replay=u=>u.includes("/api/players/SyntheticA?");
  page.on("requestfailed",r=>{if(replay(r.url()))failed++});

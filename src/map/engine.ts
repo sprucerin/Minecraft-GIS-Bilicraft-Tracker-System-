@@ -34,6 +34,7 @@ class BlockScale extends ScaleLine {
 
 type Handlers = {
   heat?:boolean;
+  pan?:()=>void;
   moved: (c: Camera) => void; select: (b: Bounds | null) => void; player: (name: string) => void;
   hover: (x: number, z: number, label?: string) => void; leave: () => void;
 };
@@ -146,6 +147,8 @@ export function createEngine(target: HTMLElement, scale: HTMLElement, handlers: 
         if (drag.getActive()) handlers.select(null);
       }
       const dir = directions[key.key.toLowerCase()];
+      if(!key.defaultPrevented && (dir || /^Arrow(Left|Right|Up|Down)$/.test(key.key)) &&
+          !key.ctrlKey && !key.metaKey && !key.altKey)handlers.pan?.();
       if (dir && !key.ctrlKey && !key.metaKey && !key.altKey) {
         key.preventDefault();
         pan(map.getView(),dir.map(d => d * 96 * map.getView().getResolution()!),100);
@@ -167,6 +170,7 @@ export function createEngine(target: HTMLElement, scale: HTMLElement, handlers: 
       replace(vectors.grid, gridFeatures(fromExtent(extent),resolution));
     }),
     map.on("movestart", handlers.leave),
+    map.on("pointerdrag",()=>handlers.pan?.()),
     map.on("moveend", moved),
     map.on("change:size", moved),
     drag.on("boxend", () => {

@@ -18,6 +18,7 @@ export interface RailFix {
   z: number;
   kph?: number;
   station?: string;
+  lineId?: string;
   lineName?: string;
   origin?: string;
   destination?: string;

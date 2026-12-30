@@ -37,7 +37,7 @@ export function DataExport({app,close}:{app:State;close:()=>void}){
   return <Modal title="导出数据" close={close}>
     <div className="choices time">{Object.entries(formats).map(([id,title])=>
       <button key={id} aria-pressed={id===format} onClick={()=>choose(id)}>{title}</button>)}</div>
-    <TimePicker value={range} zone={app.timeZone} change={r=>{
+    <TimePicker value={range} zone={app.timeZone} players={app.players} shown={list} change={r=>{
       if(query(r,"all")!==key){select(null);show(undefined);fail("");find("")}
       setRange(r);
     }}/>

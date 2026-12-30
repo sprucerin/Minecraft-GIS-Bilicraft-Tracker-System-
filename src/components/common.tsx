@@ -4,7 +4,7 @@ import {allowDirect, setDirect, watchDirect} from "../map/railLink";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { ArrowUpFromLine, ChevronDown, ChevronLeft, Clock3, Globe, X, Layers, LoaderCircle } from "lucide-react";
 import { Help } from "./Help";
-import { atInstant, customRange, errorText, post, instant, localTimes, rangeInZone, type Range } from "../utils/api";
+import { atInstant, customRange, errorText, fixedPeriod, post, instant, localTimes, rangeInZone, type Period, type Range } from "../utils/api";
 import { importLimitBytes, type TimeRange } from "../shared";
 import type { MonitorSettings, PlayerStats, ServerStatus } from "../types";
 import type { Layers as LayerOptions } from "../map/vectors";
@@ -149,19 +149,28 @@ export function TimeField({value,field,change,label=field==="start"?"开始时�
 
 export function TimePicker({
   value: range,
+  players,shown,
   zone,
   headingIcon = false,
   change
 }: {
   value: Range;
+  players: ViewState["players"];
+  shown?: Period;
   zone: string;
   headingIcon?: boolean;
   change: (r: Range) => void;
 }) {
   const value=rangeInZone(range,zone);
+  function choose(kind:TimeRange){
+    if(kind===value.kind)return;
+    if(kind!=="custom")return change({...value,kind});
+    const {from,to}=fixedPeriod(value,players,shown);
+    change(customRange(from,to,zone));
+  }
   return <div className="group"><h3>{headingIcon && <Clock3/>}时间范围 <small className="zone">{zone}</small></h3><div className="choices time">
     {(["1h", "24h", "7d", "30d", "all", "custom"] as const).map(k => <button key={k} aria-pressed={value.kind===k}
-      onClick={()=>change(k==="custom" && value.kind!==k?customRange(Date.now(),undefined,zone):{...value,kind:k})}>{timeNames[k]}</button>)}
+      onClick={()=>choose(k)}>{timeNames[k]}</button>)}
   </div>{value.kind==="custom" && (["start","end"] as const).map(field=>
     <TimeField key={field} field={field} value={value} change={change}/>)}</div>;
 }
@@ -173,13 +182,14 @@ export function WorldSelect({world,onWorld}:{world:string;onWorld:(world:string)
   </select></label>;
 }
 
-export function WorldTimeGroup({world,onWorld,range,change,zone}:{
+export function WorldTimeGroup({world,onWorld,range,change,zone,players,shown}:{
   world:string; onWorld:(world:string)=>void; range:Range; change:(value:Range)=>void; zone:string;
+  players:ViewState["players"]; shown?:Period;
 }){
-  return <details className="group" open>
+  return <details className="group">
     <summary><Globe/>世界与时间</summary>
     <WorldSelect world={world} onWorld={onWorld}/>
-    <TimePicker headingIcon value={range} change={change} zone={zone}/>
+    <TimePicker headingIcon value={range} change={change} zone={zone} players={players} shown={shown}/>
   </details>;
 }
 
@@ -254,7 +264,7 @@ export function LayerList({
     </div>}
   </div>;
   if(exporting)return controls;
-  return <details className="group" open>
+  return <details className="group">
     <summary><Layers/>地图图层<Help label="地图图层">图层可独立开关，底图随视野自动加载。点击线路或车站可查看详情。</Help></summary>
     {controls}
   </details>;
@@ -270,7 +280,7 @@ export function Sidebar({
   collapsible?:boolean;
   children: React.ReactNode;
 }) {
-  const [open, toggle] = useState(false);
+  const [open, toggle] = useState(collapsible);
   const [folded,fold]=useState(false);
   const [sliding,slide]=useState(false);
   const id=useId();

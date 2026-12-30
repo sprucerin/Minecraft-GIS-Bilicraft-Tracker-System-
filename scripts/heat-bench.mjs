@@ -46,12 +46,14 @@ try{
   // Count actual heat layer replacements separately from animation frames.
   const reads=[],started=new Map();
   page.on("request",r=>{if(r.url().includes("/api/heatmap/live?"))started.set(r,performance.now())});
-  page.on("response",async r=>{if(r.url().includes("/api/heatmap/live?")&&r.ok()){
-   if(await r.finished())return;
-   const query=performance.now()-started.get(r.request());
-   const bytes=(await r.request().sizes()).responseBodySize;
+  const measureResponse=async request=>{
+   if(!started.has(request))return;
+   const query=performance.now()-started.get(request);
+   if(!(await request.response())?.ok())return;
+   const bytes=(await request.sizes()).responseBodySize;
    reads.push({query,bytes});
-  }});
+  };
+  page.on("requestfinished",measureResponse);
   const requests=[],errors=[];
   page.on("pageerror",e=>errors.push(e.message));
   page.on("request",r=>{if(r.url().includes("/api/heatmap/"))requests.push(r.url().slice(url.length))});
@@ -74,6 +76,7 @@ try{
     document.querySelector(".snapshot-heat canvas")?.width===document.querySelector(".mapTarget")?.clientWidth
   );
   await page.goto(url);
+  await page.locator("aside:visible").getByText("世界与时间",{exact:true}).click();
   await btn("全部").click();
   const width=await map.evaluate(el=>el.clientWidth);
   await layer.waitFor();
@@ -225,6 +228,9 @@ try{
   await wait(850);await ready();
   assert.ok(reads.at(-1).bytes<4096);
   console.log("delta",reads.at(-1));
+  // Later reloads deliberately interrupt worker requests. Stop collecting
+  // byte sizes after the last performance assertion.
+  page.off("requestfinished",measureResponse);
   assert.equal(requests.length,stationary+2);
   assert.deepEqual(errors,[]);
 
@@ -261,7 +267,9 @@ try{
   await btn("立即刷新热力图").click();
   await control.getByText("保留上次结果").waitFor();
   await page.context().unrouteAll();
+  const recovered=page.waitForResponse(r=>r.url().includes("/api/heatmap/live?") && r.ok());
   await btn("立即刷新热力图").click();
+  await recovered;
   await ready();
   assert.equal(await btn("恢复自动更新").getAttribute("aria-pressed"),"true");
   assert.ok((await paints()).length>=2);
