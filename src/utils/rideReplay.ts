@@ -119,8 +119,18 @@ export function rideReplay(record:RecordSet) {
       const prev=trip?.last;
       const linked=prev && !prev.end && prev.run===fix.run && fix.time>prev.time && fix.time-prev.time<=maxRideGap;
       if(linked && !possibleMotion(Math.hypot(fix.x-prev.x,fix.z-prev.z),fix.time-prev.time))continue;
+      let boardingBreak=false;
       if(!linked){
+        const before=rows.length;
         appendRaw(fix.time);
+        // A player fix just before boarding and the train head can be only
+        // milliseconds apart. Omit one ordinary fix in this replay block,
+        // never the preceding run, a different session or a clipped start.
+        const last=rows.at(-1);
+        if(fix.time===fix.run && rows.length>before && last && fix.time-last.endTime<=maxRideGap){
+          boardingBreak=!!(last.isBreak || last.isTeleport || last.jump);
+          rows.pop();
+        }
         trip={name:record.name,world:first.world,start:fix,last:fix,matched:fix.matched};
         trips.push(trip);
       }else{
@@ -132,8 +142,8 @@ export function rideReplay(record:RecordSet) {
       const y=p.y+(next.y-p.y)*f;
       const add=(x:number,z:number,at:number,height:number,ride:RailFix)=>{
         const prior=rows.at(-1);
-        const split=rows.length===startIndex?!!first.isBreak:
-          !linked && !!prior && (!!prior.ride || at-prior.endTime>maxRideGap);
+        const split=boardingBreak || (rows.length===startIndex?!!first.isBreak:
+          !linked && !!prior && (!!prior.ride || at-prior.endTime>maxRideGap));
         rows.push({x,y:height,z,timestamp:at,endTime:at,world:p.world,sessionStart:p.sessionStart,
           isBreak:split,repeatCount:0,ride});
       };

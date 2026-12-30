@@ -14,7 +14,9 @@ import {jumpEndpoints} from "../server/statistics.ts";
 import {railStats,teleportStats} from "../server/travelStats.ts";
 import {rideLabel,rideReplay,sameRide} from "../src/utils/rideReplay.ts";
 import {events,routeIndex} from "../src/utils/replay.ts";
-import {frame,metrics,speedAt} from "../src/utils/track.ts";
+import {frame,metrics,playbackAxis,speedAt} from "../src/utils/track.ts";
+import {replayProfile} from "../src/utils/replayProfile.ts";
+import {colorScale} from "../src/map/trackColors.ts";
 import {segments} from "../src/map/playback.ts";
 import {breakReason} from "../src/travel.ts";
 import type {TrainingRun} from "../src/learning.ts";
@@ -229,6 +231,29 @@ test("passenger identity, route breaks and data loss never turn proximity into a
   assert.equal(sameRide(fixes[1],fixes[2]),true);
   assert.equal(breakReason(fixes[1],fixes[2],30,1),undefined);
   assert.throws(()=>monitor.observe([{...train(145,100),passengers:null}],t+11000));
+});
+
+test("boarding drops just the last player fix before the train head, including a 1.154 m offset in 10 ms",()=>{
+  const run=Date.parse("2026-12-30T16:30:24+01:00");
+  const walk=(dt:number,x:number)=>({...point("sprucerin",run-t+dt,x),sessionStart:run-3000,repeatCount:0});
+  const fixes=[0,1000,2000].map(dt=>({x:101.154+dt/50,z:100,kph:72,time:run+dt,run,matched:true}));
+  const input={name:"sprucerin",sessions:[],trajectory:[walk(-3000,90),walk(-2000,94),
+    {...walk(-10,100),railFixes:fixes},walk(3000,143)]};
+  const copy=structuredClone(input);
+  const {record,trips}=rideReplay(input);
+  const rows=record.trajectory,rule={speed:60,threshold:30};
+  const stats=metrics(rows,rule);
+  assert.equal(stats.fastest,20);
+  assert.deepEqual(rows.map(p=>p.timestamp-run),[-3000,-2000,0,1000,2000,3000]);
+  assert.deepEqual(rows.filter(p=>p.ride).map(p=>p.ride),fixes);
+  assert.equal(trips.length,1);
+  assert.equal(speedAt(rows,frame(rows,run-5,rule),rule).toFixed(3),"3.577");
+  assert.equal(speedAt(rows,frame(rows,run,rule),rule),20);
+  const axis=playbackAxis(run-3000,run+3000,[],false);
+  assert.equal(replayProfile(rows,rule,axis,0,axis.length).peak,20);
+  const scale=colorScale(rows,"speed",stats);
+  assert.deepEqual(scale.segment(rows[2],rows[3]),[1,1]);
+  assert.deepEqual(input,copy);
 });
 
 test("boarding during a merged stay does not turn a 10.21 m head offset into a 10212 m/s trip",()=>{

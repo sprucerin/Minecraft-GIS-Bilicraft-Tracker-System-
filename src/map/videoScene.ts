@@ -23,7 +23,12 @@ function stage(width:number,height:number,layers:BaseLayer[],ratio=1) {
   const target=surface(width,height).canvas;
   const view=new View({projection:minecraft,enableRotation:false,minResolution:.0001,maxResolution:1e6});
   const map=new Map({target,view,layers,controls:[],interactions:[],pixelRatio:ratio,maxTilesLoading:8});
-  map.setSize([width/ratio,height/ratio]);
+  // Match OpenLayers' pixel transform exactly. Dividing by ratio instead
+  // of multiplying by its reciprocal can leave a subpixel translation.
+  // That selects a second compositing pass in CSS pixels on a physical
+  // canvas, scaling all vectors a second time for certain frame sizes.
+  const cssPerPixel=1/ratio;
+  map.setSize([width*cssPerPixel,height*cssPerPixel]);
   return {map,view,target,dispose(){
     map.getLayers().clear();
     map.dispose();
