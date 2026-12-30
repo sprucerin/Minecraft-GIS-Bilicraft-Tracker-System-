@@ -13,12 +13,14 @@ Minecraft GIS（MGIS）记录玩家在不同世界中的位置和时间，用热
 
 ## 获取网站版
 
-`main` 保留本地稳定版 0.8.1。首次下载网站版可在 PowerShell 或 Linux 终端运行以下命令。
+网站版的所有更新都提交到 `mgis-web`，`main` 保留本地稳定版 0.8.1。要查看某次发布的源码，请选择对应的版本标签，例如 [v0.9.2](https://github.com/sprucerin/Minecraft-GIS-Bilicraft-Tracker-System-/tree/v0.9.2)。首次下载网站版可在 PowerShell 或 Linux 终端运行以下命令。
 
 ```sh
-git clone --branch publish/0.9.2 --single-branch https://github.com/sprucerin/Minecraft-GIS-Bilicraft-Tracker-System-.git mgis
+git clone --branch mgis-web --single-branch https://github.com/sprucerin/Minecraft-GIS-Bilicraft-Tracker-System-.git mgis
 cd mgis
 ```
+
+以前按版本号克隆过单分支开发目录的用户，可按[开发说明](docs/web-development.md#切换已有的单分支开发目录)切换到 `mgis-web`。
 
 服务器部署请按[部署指南](DEPLOYMENT.md)操作。**从旧版升级时保留原有 `.env` 和实际挂载目录，先备份再更新，无需初始化或导入本机数据。** Docker Compose 默认仅绑定宿主机回环地址。公开访客入口允许任何人查看玩家位置和历史轨迹。管理端只通过 SSH 隧道访问。
 

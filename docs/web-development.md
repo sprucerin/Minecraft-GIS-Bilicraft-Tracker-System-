@@ -2,16 +2,31 @@
 
 网站版 0.9.2 继续使用 React、OpenLayers、Express 和 SQLite。访客共用一份地图和统计数据。管理员负责配置地图源、采集、备份、修改和删除记录。Windows 本机预览使用 Vite，Linux 内测使用 [Docker Compose 生产入口](../DEPLOYMENT.md)。
 
+## 网站版分支与发布
+
+网站版在 `mgis-web` 上持续开发。日常更新直接在该分支提交并推送。发布时给通过验证的提交打附注标签，例如 `v0.9.2`，并推送该标签。每个版本沿用同一个分支。服务器按版本标签部署，便于复现和回滚。`main` 保留本地稳定版。
+
+### 切换已有的单分支开发目录
+
+仅当此前使用 `--single-branch` 按版本克隆网站版、远端名为 `origin` 且本地还没有 `mgis-web` 分支时，执行以下一次性切换。先用 `git status -sb` 和 `git remote -v` 核对目录和远端，保存未提交的修改。以下命令保留旧本地分支，未推送的个人提交仍在原分支上。生产服务器请按[部署指南第 9 节](../DEPLOYMENT.md#9-指定版本更新与回滚)更新。
+
+```sh
+git remote set-branches origin mgis-web
+git fetch origin
+git switch --track origin/mgis-web
+git status -sb
+```
+
 ## 本地开发使用的两个 Git 工作树
 
-公开仓库的网站版使用 `publish/0.9.2` 分支和 `v0.9.2` 标签。下载发布分支即可独立开发，无须建立第二个工作树。下表说明维护者的本机目录布局。
+单独克隆 `mgis-web` 就可以开发网站版。下表说明维护者同时保留两个版本时的目录布局。
 
 | 目录 | 分支 | 用途 |
 | --- | --- | --- |
 | `Minecraft GIS` | `main` | 本地稳定版 0.8.1，开发起点为 `c3145e5` |
-| `Minecraft GIS Web` | `web/preparation` | 网站开发和验证 |
+| `Minecraft GIS Web` | `mgis-web` | 网站开发、验证和发布 |
 
-两个目录共享 Git 历史，各自有独立的检出文件、依赖和构建产物。原目录中的 `data/`、备份、`.venv/`、`node_modules/` 和 `dist/` 不随工作树检出。保留原仓库的 `.git/`，网站工作树依赖其中的 Git 元数据。用 `git worktree list` 查看两个目录，提交前用 `git status -sb` 确认当前分支。
+两个目录共享 Git 仓库，各自有独立的检出文件、依赖和构建产物。原目录中的 `data/`、备份、`.venv/`、`node_modules/` 和 `dist/` 不随工作树检出。保留原仓库的 `.git/`，网站工作树依赖其中的 Git 元数据。用 `git worktree list` 查看两个目录，提交前用 `git status -sb` 确认当前分支。
 
 ## 本机开发与测试
 

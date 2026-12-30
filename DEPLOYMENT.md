@@ -70,7 +70,7 @@ sudo docker run --rm hello-world
 
 ## 3. 获取代码和准备配置
 
-**先确认版本标签已经推送到 GitHub**。当前网站版使用 `v0.9.2`。服务器按标签检出代码，`main` 保留本地稳定版。开发工作树的 `web/preparation` 分支和本地提交历史无需上传。私有仓库请先配置自己的 GitHub SSH 密钥或凭据管理器，不要把令牌放进仓库地址。
+**先确认版本标签已经推送到 GitHub**。当前网站版使用 `v0.9.2`。网站版更新统一提交到 `mgis-web`，`main` 保留本地稳定版。服务器按已验证的版本标签检出代码。私有仓库请先配置自己的 GitHub SSH 密钥或凭据管理器，不要把令牌放进仓库地址。
 
 ```bash
 REPO='https://github.com/sprucerin/Minecraft-GIS-Bilicraft-Tracker-System-.git'
@@ -452,7 +452,7 @@ curl.exe --user beta -sS -o NUL -w "%{http_code}\n" https://mgis.example.com/api
 
 **从 0.9.1 升级到 0.9.2**。保留现有配置和数据目录，按下方通用步骤停机归档。新版本首次启动时会补建乘车、时段导出等数据表，另有地图缓存文件。请预留磁盘空间，无需再次初始化或导入。
 
-**仅在需要回到新版 v0.9.1 时**。该版本曾沿用同一标签更新。若本机的 `v0.9.1` 指向 `5573211`，先在下方核对远端发布分支与标签指向同一提交，再单独更新旧标签。首次安装或标签已更新时跳过这一步。此操作不切换工作目录，后续仍需备份并重建程序。
+**仅在需要回到新版 v0.9.1 时**。该版本曾沿用同一标签更新。若本机的 `v0.9.1` 指向 `5573211`，按下方命令核对远端标签与已发布的 0.9.1 提交，再单独更新本地旧标签。首次安装或标签已更新时跳过这一步。此操作不切换工作目录，后续仍需备份并重建程序。
 
 ```bash
 (
@@ -461,7 +461,7 @@ curl.exe --user beta -sS -o NUL -w "%{http_code}\n" https://mgis.example.com/api
   OLD_TAG=ed374c45852d2708cbf3b0a803fc2c9fc096521c
   test "$(git rev-parse refs/tags/v0.9.1)" = "$OLD_TAG"
   git fetch --no-tags origin refs/tags/v0.9.1
-  TARGET=$(git ls-remote origin refs/heads/publish/0.9.1 | cut -f1)
+  TARGET=17d4fe5d440dedc1ed09c3de7bdf34338d52b3fc
   test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$TARGET"
   git update-ref refs/tags/v0.9.1 "$(git rev-parse 'FETCH_HEAD^{tag}')" "$OLD_TAG"
 )
@@ -472,7 +472,7 @@ curl.exe --user beta -sS -o NUL -w "%{http_code}\n" https://mgis.example.com/api
 ```bash
 cd "$HOME/mgis"
 git status --short
-git fetch --tags origin
+git fetch --tags origin refs/heads/mgis-web:refs/remotes/origin/mgis-web
 git tag --list 'v*' --sort=-creatordate | head -n 10
 NEW='v0.9.2'  # 升级到其他版本时替换这里的标签
 git rev-parse --verify "$NEW^{commit}"
