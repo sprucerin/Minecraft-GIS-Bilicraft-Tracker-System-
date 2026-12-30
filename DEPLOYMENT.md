@@ -70,7 +70,7 @@ sudo docker run --rm hello-world
 
 ## 3. 获取代码和准备配置
 
-**先确认版本标签已经推送到 GitHub**。当前网站版使用 `v0.9.2`。网站版更新统一提交到 `mgis-web`，`main` 保留本地稳定版。服务器按已验证的版本标签检出代码。私有仓库请先配置自己的 GitHub SSH 密钥或凭据管理器，不要把令牌放进仓库地址。
+**先确认版本标签已经推送到 GitHub**。当前网站版使用 `v0.9.2`。网站版更新统一提交到默认分支 `main`，`mgis-local` 保留本地稳定版。服务器按已验证的版本标签检出代码。私有仓库请先配置自己的 GitHub SSH 密钥或凭据管理器，不要把令牌放进仓库地址。
 
 ```bash
 REPO='https://github.com/sprucerin/Minecraft-GIS-Bilicraft-Tracker-System-.git'
@@ -472,7 +472,7 @@ curl.exe --user beta -sS -o NUL -w "%{http_code}\n" https://mgis.example.com/api
 ```bash
 cd "$HOME/mgis"
 git status --short
-git fetch --tags origin refs/heads/mgis-web:refs/remotes/origin/mgis-web
+git fetch --tags origin refs/heads/main
 git tag --list 'v*' --sort=-creatordate | head -n 10
 NEW='v0.9.2'  # 升级到其他版本时替换这里的标签
 git rev-parse --verify "$NEW^{commit}"

@@ -4,27 +4,39 @@
 
 ## 网站版分支与发布
 
-网站版在 `mgis-web` 上持续开发。日常更新直接在该分支提交并推送。发布时给通过验证的提交打附注标签，例如 `v0.9.2`，并推送该标签。每个版本沿用同一个分支。服务器按版本标签部署，便于复现和回滚。`main` 保留本地稳定版。
+网站版使用默认分支 `main`，日常更新直接在该分支提交并推送。发布时给通过验证的提交打附注标签，例如 `v0.9.2`，并推送该标签。服务器按版本标签部署，便于复现和回滚。`mgis-local` 保留本地稳定版。
 
-### 切换已有的单分支开发目录
+### 切换已有的开发目录
 
-仅当此前使用 `--single-branch` 按版本克隆网站版、远端名为 `origin` 且本地还没有 `mgis-web` 分支时，执行以下一次性切换。先用 `git status -sb` 和 `git remote -v` 核对目录和远端，保存未提交的修改。以下命令保留旧本地分支，未推送的个人提交仍在原分支上。生产服务器请按[部署指南第 9 节](../DEPLOYMENT.md#9-指定版本更新与回滚)更新。
+先用 `git status -sb`、`git branch -vv` 和 `git remote -v` 核对版本、分支和远端，保存未提交的修改。以下命令假设 GitHub 远端名为 `origin`。只有使用 `--single-branch` 克隆的目录才需要执行 `git remote set-branches`。生产服务器请按[部署指南第 9 节](../DEPLOYMENT.md#9-指定版本更新与回滚)更新。
+
+**旧本地版 0.8.1** 如果本机的 `main` 仍是本地版，请先改名再更新，避免直接执行 `git pull` 拉入网站版。已有 `mgis-local` 时先核对两个分支的提交，不要覆盖已有分支。
 
 ```sh
-git remote set-branches origin mgis-web
+git branch -m main mgis-local
+git remote set-branches origin mgis-local
 git fetch origin
-git switch --track origin/mgis-web
+git branch --set-upstream-to=origin/mgis-local mgis-local
+git branch -vv
+```
+
+**旧网站版** 如果此前使用 `mgis-web` 或按版本号命名的分支，且本机还没有 `main`，可执行以下命令。原分支和未推送的提交都会保留在本机。
+
+```sh
+git remote set-branches origin main
+git fetch origin
+git switch --track origin/main
 git status -sb
 ```
 
 ## 本地开发使用的两个 Git 工作树
 
-单独克隆 `mgis-web` 就可以开发网站版。下表说明维护者同时保留两个版本时的目录布局。
+单独克隆 `main` 就可以开发网站版。下表说明维护者同时保留两个版本时的目录布局。
 
 | 目录 | 分支 | 用途 |
 | --- | --- | --- |
-| `Minecraft GIS` | `main` | 本地稳定版 0.8.1，开发起点为 `c3145e5` |
-| `Minecraft GIS Web` | `mgis-web` | 网站开发、验证和发布 |
+| `Minecraft GIS` | `mgis-local` | 本地稳定版 0.8.1，开发起点为 `c3145e5` |
+| `Minecraft GIS Web` | `main` | 网站开发、验证和发布 |
 
 两个目录共享 Git 仓库，各自有独立的检出文件、依赖和构建产物。原目录中的 `data/`、备份、`.venv/`、`node_modules/` 和 `dist/` 不随工作树检出。保留原仓库的 `.git/`，网站工作树依赖其中的 Git 元数据。用 `git worktree list` 查看两个目录，提交前用 `git status -sb` 确认当前分支。
 
